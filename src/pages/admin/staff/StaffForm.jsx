@@ -16,7 +16,7 @@ import {
 
 
 const StaffForm = () => {
-  const { schoolId } = useAuthStore()
+  const { schoolId, role } = useAuthStore()
   const { sections, allSections, restricted } = useSections()
   const navigate = useNavigate()
   const [saving, setSaving] = useState(false)
@@ -48,6 +48,7 @@ const StaffForm = () => {
     date_of_employment: new Date().toISOString().split('T')[0],
     employment_status: 'Active',
     qualification: '',
+    can_collect_fees: false,
   })
 
   useEffect(() => {
@@ -344,6 +345,28 @@ const StaffForm = () => {
             </div>
           </div>
         </div>
+
+                {/* School fees: only the Admin chooses who collects */}
+                {role === 'Admin' && (
+                  <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                    <h2 className="text-sm font-semibold text-gray-700 mb-3">School Fees</h2>
+                    <label className="flex items-start gap-3 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={!!form.can_collect_fees}
+                        onChange={(e) => setForm(f => ({ ...f, can_collect_fees: e.target.checked }))}
+                      />
+                      <span>
+                        Can collect school fees
+                        <span className="block text-xs text-gray-400">
+                          This person can record fee payments in their own name. They cannot edit or void a payment,
+                          and they need a login to use it.
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                )}
 
                 {/* Class and subject assignment — Teaching Staff Only */}
         {form.staff_type === 'Teaching' && (

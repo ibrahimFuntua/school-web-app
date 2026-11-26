@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import AdminLayout from '../../../components/layout/AdminLayout'
 import { supabase } from '../../../lib/supabase'
+import { useAuthStore } from '../../../store/authStore'
 import { GENDERS, EMPLOYMENT_STATUSES } from '../../../lib/constants'
 import { ArrowLeft, Save } from 'lucide-react'
 import { callEdgeFunction, rolesForType, loginRoleFor } from '../../../lib/staffApi'
@@ -15,6 +16,7 @@ import { classModeOf } from '../../../lib/teacherAssignments'
 const StaffProfile = () => {
   const { id } = useParams()
   const navigate = useNavigate()
+  const role = useAuthStore((s) => s.role)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [success, setSuccess] = useState('')
@@ -261,6 +263,8 @@ if (result.error) throw new Error(result.error)
           date_of_employment: form.date_of_employment || null,
           employment_status: form.employment_status,
           qualification: form.qualification,
+          // Only the Admin can change who collects fees (the database refuses anyone else)
+          ...(role === 'Admin' ? { can_collect_fees: !!form.can_collect_fees } : {}),
           updated_at: new Date(),
         })
         .eq('id', id)
@@ -555,6 +559,28 @@ if (result.error) throw new Error(result.error)
             </div>
           </div>
         </div>
+
+                {/* School fees: only the Admin chooses who collects */}
+                {role === 'Admin' && (
+                  <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                    <h2 className="text-sm font-semibold text-gray-700 mb-3">School Fees</h2>
+                    <label className="flex items-start gap-3 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={!!form.can_collect_fees}
+                        onChange={(e) => setForm(f => ({ ...f, can_collect_fees: e.target.checked }))}
+                      />
+                      <span>
+                        Can collect school fees
+                        <span className="block text-xs text-gray-400">
+                          This person can record fee payments in their own name. They cannot edit or void a payment,
+                          and they need a login to use it.
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                )}
                 {/* Class and subject assignment */}
         {form.staff_type === 'Teaching' && (
           <TeachingAssignments

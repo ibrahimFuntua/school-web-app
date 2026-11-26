@@ -4,6 +4,7 @@ import { useAuthStore } from '../../store/authStore'
 import { useTermStore } from '../../store/termStore'
 import { useEffect } from 'react'
 import OfflineBanner from '../shared/OfflineBanner'
+import { useFeeCollector } from '../../hooks/useFeeCollector'
 import {
   LayoutDashboard,
   ClipboardList,
@@ -15,6 +16,7 @@ import {
   FileText,
   Settings,
   Megaphone,
+  Wallet,
 } from 'lucide-react'
 
 const navItems = [
@@ -36,6 +38,15 @@ const TeacherLayout = ({ children }) => {
   const { currentSession, currentTerm, fetchCurrentTerm } = useTermStore()
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  // Staff the Admin has chosen to collect fees get a Collect Fees link
+  const { isCollector } = useFeeCollector()
+  const menuItems = isCollector
+    ? [
+        ...navItems.slice(0, navItems.length - 1),
+        { label: 'Collect Fees', icon: Wallet, path: '/teacher/fees/collect' },
+        navItems[navItems.length - 1],
+      ]
+    : navItems
 
   useEffect(() => {
     if (schoolId) fetchCurrentTerm(schoolId)
@@ -103,9 +114,9 @@ const TeacherLayout = ({ children }) => {
 
         <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
           {(role === 'Headmaster'
-            ? [...navItems, { label: 'Back to Management', icon: LayoutDashboard, path: '/headmaster/dashboard' }]
-            : navItems
-          ).map(item => (  { label: 'Enter Grades', icon: BookOpen, path: '/teacher/grades' },
+            ? [...menuItems, { label: 'Back to Management', icon: LayoutDashboard, path: '/headmaster/dashboard' }]
+            : menuItems
+          ).map(item => (
             <NavLink
               key={item.path}
               to={item.path}

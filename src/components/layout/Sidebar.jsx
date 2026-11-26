@@ -1,6 +1,7 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../../store/authStore'
 import { supabase } from '../../lib/supabase'
+import { useFeeCollector } from '../../hooks/useFeeCollector'
 
 import {
   LayoutDashboard,
@@ -79,6 +80,8 @@ const Sidebar = ({ isOpen, onClose, identity }) => {
   const logout = useAuthStore((s) => s.logout)
   const role = useAuthStore((s) => s.role)
   const user = useAuthStore((s) => s.user)
+  // A Head Teacher / Principal only gets Record Payment when the Admin has chosen them as a fee collector
+  const { canRecord } = useFeeCollector()
 
   // A Head Teacher / Principal who also teaches gets a link to the teacher pages
   const [teaches, setTeaches] = useState(false)
@@ -163,7 +166,7 @@ const Sidebar = ({ isOpen, onClose, identity }) => {
       label: 'Fees', icon: Wallet,
       children: [
         { label: 'Fee Structure', path: '/admin/fees' },
-        { label: 'Record Payment', path: '/admin/fees/payment' },
+        ...(canRecord ? [{ label: 'Record Payment', path: '/admin/fees/payment' }] : []),
         { label: 'Fee Reports', path: '/admin/fees/reports' },
         { label: 'Outstanding Fees', path: '/admin/fees/outstanding' },
       ],

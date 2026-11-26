@@ -249,7 +249,12 @@ const AppRouter = () => {
           <ProtectedRoute allowedRoles={['Teacher', 'Headmaster']}>
             <MarksTrackerPage />
           </ProtectedRoute>
-        } />`
+        } />
+        <Route path="/teacher/fees/collect" element={
+          <ProtectedRoute allowedRoles={['Teacher', 'Headmaster']}>
+            <RecordPayment />
+          </ProtectedRoute>
+        } />
         <Route path="/teacher/report-cards" element={
           <ProtectedRoute allowedRoles={['Teacher', 'Headmaster']}>
             <ReportCardsPage />

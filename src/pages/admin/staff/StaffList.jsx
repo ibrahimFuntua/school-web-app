@@ -147,6 +147,9 @@ const StaffList = () => {
                 <tr key={member.id} className="hover:bg-gray-50 transition">
                   <td className="px-6 py-4 font-medium text-gray-800">
                     {member.first_name} {member.middle_name ? member.middle_name + ' ' : ''}{member.last_name}
+                    {member.can_collect_fees && (
+                      <span className="ml-2 text-xs font-normal bg-green-50 text-green-700 px-2 py-0.5 rounded-full">Collects fees</span>
+                    )}
                   </td>
                   <td className="px-6 py-4 text-gray-500">{member.staff_id}</td>
                   <td className="px-6 py-4">

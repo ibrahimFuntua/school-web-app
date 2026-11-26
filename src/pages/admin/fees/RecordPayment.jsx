@@ -6,10 +6,16 @@ import { Search, PrinterIcon } from 'lucide-react'
 import { PAYMENT_METHODS } from '../../../lib/constants'
 import { feeAppliesToStudent } from '../../../lib/feeUtils'
 import { useSections } from '../../../hooks/useSections'
+import { useFeeCollector } from '../../../hooks/useFeeCollector'
+import TeacherLayout from '../../../components/layout/TeacherLayout'
+import { useLocation } from 'react-router-dom'
 
 const RecordPayment = () => {
     const { schoolId, user } = useAuthStore()
     const { sectionNames, restricted } = useSections()
+    const { canRecord, loading: collectorLoading } = useFeeCollector()
+    // Teachers who collect fees use the same screen inside their own menu
+    const Layout = useLocation().pathname.startsWith('/teacher') ? TeacherLayout : AdminLayout
     const [fees, setFees] = useState([])
     const [sessions, setSessions] = useState([])
     const [staffId, setStaffId] = useState(null)
@@ -157,8 +163,9 @@ const RecordPayment = () => {
                 return
             }
 
-            const { data: receiptNumber } = await supabase
+            const { data: receiptNumber, error: receiptError } = await supabase
                 .rpc('generate_receipt_number', { p_school_id: schoolId })
+            if (receiptError) throw receiptError
 
             const totalPaidSoFar = alreadyPaid + amountPaid
             const remainingBalance = Math.max(0, feeAmount - totalPaidSoFar)
@@ -214,8 +221,31 @@ const RecordPayment = () => {
   const inputClass = "w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary transition"
   const labelClass = "block text-sm font-medium text-gray-700 mb-1"
 
+  if (collectorLoading) {
+    return (
+      <Layout>
+        <p className="text-gray-400 animate-pulse">Loading...</p>
+      </Layout>
+    )
+  }
+
+  // Only the Admin, and staff the Admin has chosen as fee collectors, may record payments
+  if (!canRecord) {
+    return (
+      <Layout>
+        <div className="mb-6">
+          <h1 className="text-2xl font-bold text-primary">Record Payment</h1>
+        </div>
+        <div className="max-w-2xl bg-amber-50 border border-amber-200 text-amber-700 text-sm rounded-lg px-4 py-4">
+          You can see who has paid and who has not, but you cannot record payments.
+          Only the Admin, and staff the Admin has chosen to collect fees, can do that. Please ask the Admin.
+        </div>
+      </Layout>
+    )
+  }
+
   return (
-    <AdminLayout>
+    <Layout>
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-primary">Record Payment</h1>
         <p className="text-gray-500 text-sm mt-1">
@@ -473,7 +503,7 @@ const RecordPayment = () => {
           </div>
         </form>
       )}
-    </AdminLayout>
+    </Layout>
   )
 }
 

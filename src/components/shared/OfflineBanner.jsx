@@ -1,4 +1,4 @@
-import { useOnlineStatus } from '../../hooks/useOnlineStatus'
+ import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { Wifi, WifiOff, RefreshCw, CheckCircle } from 'lucide-react'
 
 const OfflineBanner = () => {

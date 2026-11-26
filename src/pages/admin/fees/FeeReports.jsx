@@ -202,7 +202,7 @@ const ReceiptModal = ({ payment, onClose, schoolName, schoolLogo }) => {
 }
 
 const FeeReports = () => {
-  const { schoolId, user, schoolName, schoolLogo } = useAuthStore()
+  const { schoolId, user, schoolName, schoolLogo, role } = useAuthStore()
   const { sectionNames, restricted } = useSections()
   const [payments, setPayments] = useState([])
   const [sessions, setSessions] = useState([])
@@ -464,7 +464,7 @@ const FeeReports = () => {
                     </span>
                   </td>
                   <td className="px-6 py-4">
-                    {!payment.is_void && (
+                    {!payment.is_void && role === 'Admin' && (
                       <button
                         onClick={(e) => { e.stopPropagation(); handleVoid(payment) }}
                         className="text-xs text-red-500 hover:text-red-700 underline"
