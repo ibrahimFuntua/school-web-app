@@ -6,7 +6,7 @@ import { getSectionReportSettings } from '../../lib/reportSettings'
 import { attachDepartmentLinks, subjectFitsDepartment } from '../../lib/departmentUtils'
 
 const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, onClose }) => {
-  const { schoolId } = useAuthStore()
+  const { schoolId, role } = useAuthStore()
   const [data, setData] = useState(null)
   const [school, setSchool] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -99,21 +99,40 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
       // Departments grouped "by arm": Science, Arts and Commerce each rank on their own, so only the
       // students of the same arm are compared. Everywhere else the whole class is compared.
       const rankByArm = usesDepartments && schoolData.department_mode === 'by_arm' && !!student.arm_id
-      let classmateQuery = supabase
-        .from('students')
-        .select('id, arm_id, department_id')
-        .eq('class_id', student.class_id)
-        .eq('status', 'Active')
-      if (rankByArm) classmateQuery = classmateQuery.eq('arm_id', student.arm_id)
-      const { data: classmateRows } = await classmateQuery
+      // A parent cannot read other children's records, so a protected database function hands over
+      // only what ranking needs (ids, arm, department) for the class of their own child
+      let classmateRows
+      if (role === 'Parent') {
+        const { data: roster } = await supabase.rpc('report_card_classmates', { p_student_id: studentId })
+        classmateRows = (roster || []).filter(s => !rankByArm || s.arm_id === student.arm_id)
+      } else {
+        let classmateQuery = supabase
+          .from('students')
+          .select('id, arm_id, department_id')
+          .eq('class_id', student.class_id)
+          .eq('status', 'Active')
+        if (rankByArm) classmateQuery = classmateQuery.eq('arm_id', student.arm_id)
+        const { data } = await classmateQuery
+        classmateRows = data
+      }
 
       const allStudentIds = classmateRows?.map(s => s.id) || []
 
-      const { data: rawGrades } = await supabase
-        .from('grades')
-        .select('student_id, total, subject_id')
-        .eq('term_id', termId)
-        .in('student_id', allStudentIds)
+      // For a parent the class marks come from the protected function, and only once the card is published
+      let rawGrades
+      if (role === 'Parent') {
+        const { data: classGrades } = await supabase
+          .rpc('report_card_classmate_grades', { p_student_id: studentId, p_term_id: termId })
+        const wanted = new Set(allStudentIds)
+        rawGrades = (classGrades || []).filter(g => wanted.has(g.student_id))
+      } else {
+        const { data } = await supabase
+          .from('grades')
+          .select('student_id, total, subject_id')
+          .eq('term_id', termId)
+          .in('student_id', allStudentIds)
+        rawGrades = data
+      }
 
       // Count only the subjects each classmate really takes, so a subject outside someone's
       // department never changes anyone's total or position

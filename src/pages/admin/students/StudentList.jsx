@@ -6,6 +6,8 @@ import { PlusCircle, Search, Eye, ToggleLeft, ToggleRight, Upload } from 'lucide
 import { useNavigate } from 'react-router-dom'
 import { useSections } from '../../../hooks/useSections'
 import { fetchAllRows } from '../../../lib/feeUtils'
+import { useDepartmentConfig } from '../../../hooks/useDepartmentConfig'
+import { useTermStore } from '../../../store/termStore'
 
 const WITHDRAW_REASONS = ['Relocated', 'Transferred to another school', 'School fees', 'Health', 'Other']
 
@@ -24,6 +26,20 @@ const StudentList = () => {
   const [withdrawReason, setWithdrawReason] = useState('')
   const [withdrawDate, setWithdrawDate] = useState('')
   const [withdrawing, setWithdrawing] = useState(false)
+
+  // Moving several students to another class
+  const { currentTerm } = useTermStore()
+  const { departmentSectionName, departmentMode, departments } = useDepartmentConfig()
+  const [classes, setClasses] = useState([])
+  const [filterClass, setFilterClass] = useState('All')
+  const [selected, setSelected] = useState({})
+  const [moveOpen, setMoveOpen] = useState(false)
+  const [targetClassId, setTargetClassId] = useState('')
+  const [targetArmId, setTargetArmId] = useState('')
+  const [targetDepartmentId, setTargetDepartmentId] = useState('')
+  const [moveTerm, setMoveTerm] = useState(true)
+  const [moving, setMoving] = useState(false)
+  const [notice, setNotice] = useState('')
 
   // A Head Teacher / Principal only sees students of the sections they manage
   const scopeToMySections = (query) =>
@@ -66,6 +82,23 @@ const StudentList = () => {
     if (schoolId && !sectionsLoading) fetchStudents()
   }, [schoolId, sectionsLoading, filterStatus])
 
+  // Classes students can be moved into (a Head Teacher / Principal only sees their own sections)
+  useEffect(() => {
+    const loadClasses = async () => {
+      if (!schoolId || sectionsLoading) return
+      let q = supabase
+        .from('classes')
+        .select('*, arms(*)')
+        .eq('school_id', schoolId)
+        .eq('is_active', true)
+        .order('name')
+      if (restricted) q = q.in('section', sectionNames.length > 0 ? sectionNames : ['__none__'])
+      const { data } = await q
+      setClasses(data || [])
+    }
+    loadClasses()
+  }, [schoolId, sectionsLoading, restricted, sectionNames.join('|')])
+
   const todayIso = () => new Date().toISOString().split('T')[0]
 
   const confirmWithdraw = async () => {
@@ -106,6 +139,8 @@ const StudentList = () => {
     await fetchStudents()
   }
 
+  const classOptions = [...new Set(students.map(s => s.classes?.name).filter(Boolean))].sort()
+
   const filtered = students.filter(s => {
     const fullName = `${s.first_name} ${s.last_name}`.toLowerCase()
     const matchSearch =
@@ -113,8 +148,58 @@ const StudentList = () => {
       s.admission_number?.toLowerCase().includes(search.toLowerCase())
     const matchSection = filterSection === 'All' || s.section === filterSection
     const matchStatus = filterStatus === 'All' || s.status === filterStatus
-    return matchSearch && matchSection && matchStatus
+    const matchClass = filterClass === 'All' || s.classes?.name === filterClass
+    return matchSearch && matchSection && matchStatus && matchClass
   })
+
+  const selectedIds = Object.keys(selected).filter(id => selected[id])
+  const allShownSelected = filtered.length > 0 && filtered.every(s => selected[s.id])
+  const toggleOne = (id) => setSelected(prev => ({ ...prev, [id]: !prev[id] }))
+  const toggleAllShown = () => {
+    setSelected(prev => {
+      const next = { ...prev }
+      filtered.forEach(s => { next[s.id] = !allShownSelected })
+      return next
+    })
+  }
+
+  const targetClass = classes.find(c => c.id === targetClassId) || null
+  const targetArms = (targetClass?.arms || []).filter(a => a.is_active)
+  const needsDepartment =
+    departmentMode === 'by_student' && !!targetClass && targetClass.section === departmentSectionName
+  const moveReady =
+    !!targetClass && (targetArms.length === 0 || !!targetArmId) && (!needsDepartment || !!targetDepartmentId)
+
+  const openMove = () => {
+    setTargetClassId('')
+    setTargetArmId('')
+    setTargetDepartmentId('')
+    setMoveTerm(true)
+    setNotice('')
+    setMoveOpen(true)
+  }
+
+  const confirmMove = async () => {
+    if (!moveReady) return
+    setMoving(true)
+    const { data, error } = await supabase.rpc('move_students_to_class', {
+      p_student_ids: selectedIds,
+      p_class_id: targetClass.id,
+      p_arm_id: targetArmId || null,
+      p_department_id: needsDepartment ? (targetDepartmentId || null) : null,
+      p_term_id: moveTerm && currentTerm ? currentTerm.id : null,
+    })
+    setMoving(false)
+    setMoveOpen(false)
+    if (error) {
+      setLoadError(error.message || 'Could not move the students. Please try again.')
+      return
+    }
+    const armName = targetArms.find(a => a.id === targetArmId)?.name
+    setSelected({})
+    setNotice(`${data} student${data !== 1 ? 's' : ''} moved to ${targetClass.name}${armName ? ' ' + armName : ''}.`)
+    await fetchStudents()
+  }
 
   if (loading) return (
     <AdminLayout>
@@ -148,6 +233,12 @@ const StudentList = () => {
           </button>
         </div>
       </div>
+
+      {notice && (
+        <div className="mb-5 bg-green-50 border border-green-200 text-green-700 text-sm rounded-lg px-4 py-3">
+          {notice}
+        </div>
+      )}
 
       {loadError && (
         <div className="mb-5 bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg px-4 py-3">
@@ -190,8 +281,35 @@ const StudentList = () => {
               <option key={s} value={s}>{s}</option>
             ))}
           </select>
+          <select
+            value={filterClass}
+            onChange={(e) => setFilterClass(e.target.value)}
+            className="px-4 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary transition"
+          >
+            <option value="All">All classes</option>
+            {classOptions.map(c => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
         </div>
       </div>
+
+      {selectedIds.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 bg-blue-50 border border-blue-100 rounded-xl px-4 py-3">
+          <span className="text-sm text-gray-700">
+            <span className="font-semibold">{selectedIds.length}</span> selected
+          </span>
+          <button
+            onClick={openMove}
+            className="bg-primary hover:bg-primary-light text-white text-sm font-semibold px-4 py-2 rounded-lg transition"
+          >
+            Change class
+          </button>
+          <button onClick={() => setSelected({})} className="text-sm text-gray-500 hover:underline">
+            Clear
+          </button>
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
@@ -199,6 +317,14 @@ const StudentList = () => {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100">
+                <th className="px-4 py-3 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allShownSelected}
+                    onChange={toggleAllShown}
+                    title="Select everyone shown"
+                  />
+                </th>
                 <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Name</th>
                 <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Admission No.</th>
                 <th className="text-left px-6 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Section</th>
@@ -211,13 +337,20 @@ const StudentList = () => {
             <tbody className="divide-y divide-gray-50">
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="text-center py-10 text-gray-400">
+                  <td colSpan={8} className="text-center py-10 text-gray-400">
                     No students found.
                   </td>
                 </tr>
               )}
               {filtered.map((student) => (
-                <tr key={student.id} className="hover:bg-gray-50 transition">
+                <tr key={student.id} className={`hover:bg-gray-50 transition ${selected[student.id] ? 'bg-blue-50/40' : ''}`}>
+                  <td className="px-4 py-4">
+                    <input
+                      type="checkbox"
+                      checked={!!selected[student.id]}
+                      onChange={() => toggleOne(student.id)}
+                    />
+                  </td>
                   <td className="px-6 py-4 font-medium text-gray-800">
                     {student.first_name} {student.middle_name ? student.middle_name + ' ' : ''}{student.last_name}
                   </td>
@@ -274,6 +407,88 @@ const StudentList = () => {
           </table>
         </div>
       </div>
+
+      {/* Change class modal */}
+      {moveOpen && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center px-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6">
+            <h3 className="text-lg font-bold text-gray-800 mb-1">Change class</h3>
+            <p className="text-sm text-gray-500 mb-5">
+              {selectedIds.length} student{selectedIds.length !== 1 ? 's' : ''} will move to the class you choose.
+            </p>
+
+            <label className="block text-sm font-medium text-gray-700 mb-1">New class</label>
+            <select
+              value={targetClassId}
+              onChange={(e) => { setTargetClassId(e.target.value); setTargetArmId(''); setTargetDepartmentId('') }}
+              className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm mb-3 focus:outline-none focus:ring-2 focus:ring-primary"
+            >
+              <option value="">Select a class</option>
+              {classes.map(c => <option key={c.id} value={c.id}>{c.name} ({c.section})</option>)}
+            </select>
+
+            {targetArms.length > 0 && (
+              <>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Arm</label>
+                <select
+                  value={targetArmId}
+                  onChange={(e) => setTargetArmId(e.target.value)}
+                  className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm mb-3 focus:outline-none focus:ring-2 focus:ring-primary"
+                >
+                  <option value="">Select an arm</option>
+                  {targetArms.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              </>
+            )}
+
+            {needsDepartment && (
+              <>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Department</label>
+                <select
+                  value={targetDepartmentId}
+                  onChange={(e) => setTargetDepartmentId(e.target.value)}
+                  className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm mb-3 focus:outline-none focus:ring-2 focus:ring-primary"
+                >
+                  <option value="">Select a department</option>
+                  {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+              </>
+            )}
+
+            {currentTerm && (
+              <label className="flex items-start gap-2 text-sm text-gray-600 mb-3">
+                <input type="checkbox" className="mt-1" checked={moveTerm} onChange={(e) => setMoveTerm(e.target.checked)} />
+                <span>
+                  Also move this term's marks, attendance and report cards to the new class
+                  <span className="block text-xs text-gray-400">
+                    Leave this ticked unless the students should keep this term's records under the old class.
+                  </span>
+                </span>
+              </label>
+            )}
+
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4">
+              Fees follow the class, so what these students owe may change. Payments already recorded stay as they are.
+            </p>
+
+            <div className="flex gap-3">
+              <button
+                onClick={confirmMove}
+                disabled={!moveReady || moving}
+                className="flex-1 bg-primary hover:bg-primary-light text-white font-semibold py-2.5 rounded-lg transition disabled:opacity-60"
+              >
+                {moving ? 'Moving...' : 'Move students'}
+              </button>
+              <button
+                onClick={() => setMoveOpen(false)}
+                className="px-6 py-2.5 rounded-lg border border-gray-300 text-sm text-gray-600 hover:bg-gray-50 transition"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Withdraw student modal */}
       {withdrawTarget && (
