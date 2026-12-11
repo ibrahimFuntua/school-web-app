@@ -184,6 +184,21 @@ export const parseRelationship = (v) => {
 
 const armKey = (s) => norm(s).replace(/^arm/, '')
 
+// Match what the file says to one of the school's departments. Forgiving about capitals, "Art" / "Arts",
+// "Science Department" and short forms like "Sci", but never guesses when two departments could fit.
+const deptKey = (s) => norm(s).replace(/department$/, '').replace(/dept$/, '').replace(/s$/, '')
+export const matchDepartment = (text, departments) => {
+  const key = deptKey(text)
+  if (!key) return null
+  const exact = departments.find(d => deptKey(d.name) === key)
+  if (exact) return exact
+  if (key.length >= 3) {
+    const starts = departments.filter(d => deptKey(d.name).startsWith(key))
+    if (starts.length === 1) return starts[0]
+  }
+  return null
+}
+
 // Turn the sheet rows into checked students.
 // ctx: { mapping, nameOrder, tidyNames, arms:[{id,name}], defaultArmId, classHasArms,
 //        needsDepartment, departments:[{id,name}], defaultDepartmentId, today }
@@ -251,9 +266,9 @@ export const buildRows = (dataRows, ctx) => {
     if (ctx.needsDepartment) {
       const depText = cellText(rowGet('department'))
       if (depText) {
-        const found = (ctx.departments || []).find(x => norm(x.name) === norm(depText))
+        const found = matchDepartment(depText, ctx.departments || [])
         if (found) v.department_id = found.id
-        else errors.push(`Department "${depText}" does not exist`)
+        else errors.push(`Department "${depText}" does not match any of: ${(ctx.departments || []).map(x => x.name).join(', ')}`)
       } else if (ctx.defaultDepartmentId) {
         v.department_id = ctx.defaultDepartmentId
       } else {
