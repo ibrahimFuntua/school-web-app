@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { useAuthStore } from '../../store/authStore'
 import { useTermStore } from '../../store/termStore'
 import { loadOutstanding } from '../../lib/feeUtils'
+import { loadClassCoverage } from '../../lib/classCoverage'
 import { useNavigate } from 'react-router-dom'
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -141,25 +142,11 @@ currentTerm?.id
       setRecentPayments(recentPaymentsData || [])
 
       // --- ALERTS ---
-      // Classes with no teacher assigned
-      const { data: allClasses } = await supabase
-        .from('classes')
-        .select('id')
-        .eq('school_id', schoolId)
-        .eq('is_active', true)
-
-      const { data: assignedClasses } = currentSession?.id
-  ? await supabase
-      .from('teacher_classes')
-      .select('class_id')
-      .eq('session_id', currentSession.id)
-  : { data: [] }
-
-      const assignedIds = new Set(assignedClasses?.map(a => a.class_id))
-      const unassigned = allClasses?.filter(c => !assignedIds.has(c.id)).length || 0
+      // Classes that still need a teacher (the Class Teachers page shows the same list)
+      const coverage = await loadClassCoverage({ schoolId })
 
       setAlertData({
-        noTeacherClasses: unassigned,
+        noTeacherClasses: coverage.problemClassCount,
         outstandingFees: totalOutstanding,
       })
 
@@ -192,12 +179,17 @@ currentTerm?.id
       {(alertData.noTeacherClasses > 0 || alertData.outstandingFees > 0) && (
         <div className="mb-6 space-y-2">
           {alertData.noTeacherClasses > 0 && (
-            <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+            <button
+              type="button"
+              onClick={() => navigate('/admin/class-teachers')}
+              className="w-full flex items-center gap-3 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-xl px-4 py-3 text-left transition"
+            >
               <AlertCircle size={16} className="text-amber-500 shrink-0" />
-              <p className="text-sm text-amber-700">
-                <span className="font-semibold">{alertData.noTeacherClasses}</span> class{alertData.noTeacherClasses > 1 ? 'es have' : ' has'} no teacher assigned this session.
+              <p className="text-sm text-amber-700 flex-1">
+                <span className="font-semibold">{alertData.noTeacherClasses}</span> class{alertData.noTeacherClasses > 1 ? 'es need' : ' needs'} a teacher.
               </p>
-            </div>
+              <span className="text-sm font-medium text-amber-700 underline shrink-0">View details</span>
+            </button>
           )}
           {alertData.outstandingFees > 0 && (
             <div className="flex items-center gap-3 bg-red-50 border border-red-200 rounded-xl px-4 py-3">

@@ -21,6 +21,7 @@ import StaffList from '../pages/admin/staff/StaffList'
 import StaffForm from '../pages/admin/staff/StaffForm'
 import StaffProfile from '../pages/admin/staff/StaffProfile'
 import ClassList from '../pages/admin/classes/ClassList'
+import ClassTeachers from '../pages/admin/classes/ClassTeachers'
 import SubjectList from '../pages/admin/subjects/SubjectList'
 import SectionList from '../pages/admin/sections/SectionList'
 import DepartmentList from '../pages/admin/departments/DepartmentList'
@@ -147,6 +148,11 @@ const AppRouter = () => {
         <Route path="/admin/classes" element={
           <ProtectedRoute allowedRoles={['Admin']}>
             <ClassList />
+          </ProtectedRoute>
+        } />
+        <Route path="/admin/class-teachers" element={
+          <ProtectedRoute allowedRoles={['Admin', 'Headmaster']}>
+            <ClassTeachers />
           </ProtectedRoute>
         } />
         <Route path="/admin/subjects" element={
