@@ -143,6 +143,8 @@ const EnterGrades = () => {
           .eq('class_id', selectedClass.classes.id)
           .eq('status', 'Active')
           .order('first_name')
+          .order('last_name')
+          .order('id')
         if (selectedClass.arm_id) query.eq('arm_id', selectedClass.arm_id)
         const res = await query
         studentData = res.data || []

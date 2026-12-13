@@ -32,6 +32,7 @@ import OutstandingFees from '../pages/admin/fees/OutstandingFees'
 import MarksTracker from '../pages/admin/grades/MarksTracker'
 import FeeSummary from '../pages/admin/fees/FeeSummary'
 import PrintReportCards from '../pages/admin/reports/PrintReportCards'
+import ScoreSheets from '../pages/admin/grades/ScoreSheets'
 import SessionManager from '../pages/admin/sessions/SessionManager'
 import SchoolSettings from '../pages/admin/settings/SchoolSettings'
 import TeacherSettings from '../pages/teacher/Settings'
@@ -50,6 +51,7 @@ import AttendanceSummaryPage from '../pages/teacher/AttendanceSummaryPage'
 import GradesPage from '../pages/teacher/GradesPage'
 import MarksTrackerPage from '../pages/teacher/MarksTrackerPage'
 import PrintReportCardsPage from '../pages/teacher/PrintReportCardsPage'
+import ScoreSheetsPage from '../pages/teacher/ScoreSheetsPage'
 
 // Parent
 import ParentDashboard from '../pages/parent/Dashboard'
@@ -190,6 +192,11 @@ const AppRouter = () => {
             <PrintReportCards />
           </ProtectedRoute>
         } />
+        <Route path="/admin/score-sheets" element={
+          <ProtectedRoute allowedRoles={['Admin',  'Headmaster']}>
+            <ScoreSheets />
+          </ProtectedRoute>
+        } />
         <Route path="/admin/marks-tracker" element={
           <ProtectedRoute allowedRoles={['Admin',  'Headmaster']}>
             <MarksTracker />
@@ -249,6 +256,11 @@ const AppRouter = () => {
         <Route path="/teacher/print-report-cards" element={
           <ProtectedRoute allowedRoles={['Teacher', 'Headmaster']}>
             <PrintReportCardsPage />
+          </ProtectedRoute>
+        } />
+        <Route path="/teacher/score-sheets" element={
+          <ProtectedRoute allowedRoles={['Teacher', 'Headmaster']}>
+            <ScoreSheetsPage />
           </ProtectedRoute>
         } />
         <Route path="/teacher/marks-tracker" element={

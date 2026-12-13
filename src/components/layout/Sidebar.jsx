@@ -151,6 +151,7 @@ const Sidebar = ({ isOpen, onClose, identity }) => {
     { label: 'Sessions & Terms', icon: GraduationCap, path: '/admin/sessions' },
     { label: 'Marks Tracker', icon: ClipboardList, path: '/admin/marks-tracker' },
     { label: 'Print Report Cards', icon: Printer, path: '/admin/print-report-cards' },
+    { label: 'Score Sheets', icon: Printer, path: '/admin/score-sheets' },
     { label: 'Announcements', icon: Bell, path: '/admin/announcements' },
     { label: 'School Settings', icon: Settings, path: '/admin/settings' },
   ]
@@ -160,6 +161,7 @@ const Sidebar = ({ isOpen, onClose, identity }) => {
     { label: 'Report Cards', icon: FileText, path: '/headmaster/report-cards' },
     { label: 'Marks Tracker', icon: ClipboardList, path: '/admin/marks-tracker' },
     { label: 'Print Report Cards', icon: Printer, path: '/admin/print-report-cards' },
+    { label: 'Score Sheets', icon: Printer, path: '/admin/score-sheets' },
     { label: 'Students', icon: Users, path: '/admin/students' },
     { label: 'Staff', icon: UserCog, path: '/admin/staff' },
     {
