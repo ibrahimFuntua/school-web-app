@@ -140,7 +140,7 @@ const TeachingAssignments = ({
                 )
               })}
             </div>
-          </div>npm config get cache-dir
+          </div>
           <div className={card}>
             <h2 className={title}>Form Master / Mistress</h2>
             <p className="text-xs text-gray-400 mb-4">

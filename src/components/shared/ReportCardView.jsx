@@ -4,6 +4,7 @@ import { useAuthStore } from '../../store/authStore'
 import { X } from 'lucide-react'
 import { getSectionReportSettings } from '../../lib/reportSettings'
 import { attachDepartmentLinks, subjectFitsDepartment } from '../../lib/departmentUtils'
+import { withAutoTraits } from '../../lib/autoTraits'
 
 const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, onClose }) => {
   const { schoolId, role } = useAuthStore()
@@ -13,6 +14,11 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
   const [batchSheets, setBatchSheets] = useState([])
   const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0 })
   const [batchError, setBatchError] = useState('')
+  // The Admin, Head Teacher and Principal can fill the affective and psychomotor ratings automatically when printing
+  const viewerRole = useAuthStore((s) => s.role)
+  const canAutoTraits = viewerRole === 'Admin' || viewerRole === 'Headmaster'
+  const [autoTraitsOn, setAutoTraitsOn] = useState(false)
+  const [traitSeed, setTraitSeed] = useState(1)
 
   useEffect(() => {
     if (studentId && termId) fetchReportCard()
@@ -325,6 +331,10 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
     } = reportData
 
     const section = student.classes?.section
+    // When ticked at printing, every trait gets a rating of 3, 4 or 5; otherwise the class ratings the teacher saved
+    const shownQuality = canAutoTraits && autoTraitsOn
+      ? withAutoTraits(qualityData, traits, student.id, traitSeed)
+      : qualityData
     const affectiveTraits = traits.filter(t => t.category === 'affective')
     const psychomotorSkills = traits.filter(t => t.category === 'psychomotor')
 
@@ -360,7 +370,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
 
     // Affective traits checkboxes
     const affectiveRows = affectiveTraits.map(trait => {
-      const score = qualityData?.trait_scores?.[trait.id] || qualityData?.[trait.key] || 0
+      const score = shownQuality?.trait_scores?.[trait.id] || shownQuality?.[trait.key] || 0
       const checks = [1,2,3,4,5].map(n =>
         `<td style="text-align:center;border:1px solid #d1d5db;width:16px;font-size:10px">${score >= n ? '✓' : ''}</td>`
       ).join('')
@@ -369,7 +379,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
 
     // Psychomotor skills checkboxes
     const psychomotorRows = psychomotorSkills.map(skill => {
-      const score = qualityData?.trait_scores?.[skill.id] || 0
+      const score = shownQuality?.trait_scores?.[skill.id] || 0
       const checks = [1,2,3,4,5].map(n =>
         `<td style="text-align:center;border:1px solid #d1d5db;width:16px;font-size:10px">${score >= n ? '✓' : ''}</td>`
       ).join('')
@@ -659,6 +669,33 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
             <p className="text-sm text-green-600 mb-4">
               {batchSheets.length} report card{batchSheets.length === 1 ? '' : 's'} ready.
             </p>
+            {canAutoTraits && (
+              <div className="mb-4 text-left bg-gray-50 border border-gray-200 rounded-xl px-4 py-3">
+                <label className="flex items-start gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={autoTraitsOn}
+                    onChange={(e) => setAutoTraitsOn(e.target.checked)}
+                  />
+                  <span>
+                    Fill the affective and psychomotor ratings automatically
+                    <span className="block text-xs text-gray-400">
+                      Each student gets a random rating of 3, 4 or 5 on every trait. It is used for this printing only and is not saved.
+                    </span>
+                  </span>
+                </label>
+                {autoTraitsOn && (
+                  <button
+                    type="button"
+                    onClick={() => setTraitSeed(s => s + 1)}
+                    className="mt-2 text-xs text-primary hover:underline"
+                  >
+                    Shuffle again
+                  </button>
+                )}
+              </div>
+            )}
             <button
               onClick={handlePrintBatch}
               className="bg-primary hover:bg-primary-light text-white font-semibold px-6 py-2.5 rounded-lg transition"
@@ -709,6 +746,28 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
             Report Card — {student?.first_name} {student?.last_name}
           </h2>
           <div className="flex items-center gap-2">
+            {canAutoTraits && (
+              <label
+                className="flex items-center gap-1.5 text-xs text-gray-600 mr-2"
+                title="Each trait gets a random rating of 3, 4 or 5 on this printing only"
+              >
+                <input
+                  type="checkbox"
+                  checked={autoTraitsOn}
+                  onChange={(e) => setAutoTraitsOn(e.target.checked)}
+                />
+                Auto ratings (3 to 5)
+              </label>
+            )}
+            {canAutoTraits && autoTraitsOn && (
+              <button
+                type="button"
+                onClick={() => setTraitSeed(s => s + 1)}
+                className="text-xs text-primary hover:underline mr-2"
+              >
+                Shuffle
+              </button>
+            )}
             <button
               onClick={handlePrint}
               className="flex items-center gap-2 bg-primary text-white text-xs font-semibold px-4 py-2 rounded-lg hover:bg-primary-light transition"
