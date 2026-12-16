@@ -6,6 +6,94 @@ import { getSectionReportSettings } from '../../lib/reportSettings'
 import { attachDepartmentLinks, subjectFitsDepartment } from '../../lib/departmentUtils'
 import { withAutoTraits } from '../../lib/autoTraits'
 
+/* -------------------------------------------------------------------------- */
+/*  Helpers                                                                   */
+/* -------------------------------------------------------------------------- */
+
+const ordinal = (n) => {
+  const s = ['th', 'st', 'nd', 'rd']
+  const v = n % 100
+  return n + (s[(v - 20) % 10] || s[v] || s[0])
+}
+
+// Promotion only applies in the third term
+const isThirdTerm = (term) => {
+  const n = Number(term?.term_number ?? term?.number ?? term?.order_number)
+  if (n) return n === 3
+  return /third|3rd|\b3\b/i.test(term?.name || '')
+}
+
+// Sections run by a principal show "Principal's Comments", the rest "Head Teacher's Comments".
+// A school can set it explicitly with report_settings.section_head_titles = { "Secondary": "Principal" }
+const getHeadTitle = (school, section) => {
+  const explicit = school?.report_settings?.section_head_titles?.[section]
+  if (explicit) return explicit
+  return /secondary|junior|senior|jss|sss|high|college/i.test(section || '')
+    ? 'Principal'
+    : 'Head Teacher'
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Print document                                                            */
+/*                                                                            */
+/*  Every sheet is one A4 page. Text starts large (--k = 1.6) and is shrunk   */
+/*  only as far as needed so a student's sheet never spills onto a second     */
+/*  page, however many subjects or traits there are.                          */
+/* -------------------------------------------------------------------------- */
+
+const PRINT_CSS = `
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:Arial,sans-serif; color:#111; }
+  table { border-collapse:collapse; }
+  td, th { line-height:1.25; }
+  .sheet {
+    --k:1.6;
+    width:190mm; height:275mm; overflow:hidden;
+    font-size:calc(9px * var(--k));
+    page-break-after:always; break-after:page;
+  }
+  .sheet:last-of-type { page-break-after:auto; break-after:auto; }
+  @page { size:A4; margin:10mm; }
+  @media screen {
+    body { background:#f3f4f6; }
+    .sheet { background:#fff; margin:10px auto; }
+  }
+`
+
+const FIT_SCRIPT = `
+  window.addEventListener('load', function () {
+    document.querySelectorAll('.sheet').forEach(function (s) {
+      var k = 1.6
+      s.style.setProperty('--k', k)
+      while (s.scrollHeight > s.clientHeight + 1 && k > 0.6) {
+        k -= 0.04
+        s.style.setProperty('--k', k.toFixed(2))
+      }
+    })
+    setTimeout(function () { window.focus(); window.print() }, 300)
+  })
+`
+
+const buildDocument = (title, bodyHtml) => `<!DOCTYPE html>
+<html>
+<head>
+  <title>${title}</title>
+  <style>${PRINT_CSS}</style>
+</head>
+<body>${bodyHtml}<script>${FIT_SCRIPT}</script></body>
+</html>`
+
+const openPrintWindow = (html) => {
+  const printWindow = window.open('', '_blank', 'width=850,height=1100')
+  if (!printWindow) return
+  printWindow.document.write(html)
+  printWindow.document.close()
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Component                                                                 */
+/* -------------------------------------------------------------------------- */
+
 const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, onClose }) => {
   const { schoolId, role } = useAuthStore()
   const [data, setData] = useState(null)
@@ -14,9 +102,9 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
   const [batchSheets, setBatchSheets] = useState([])
   const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0 })
   const [batchError, setBatchError] = useState('')
-  // The Admin, Head Teacher and Principal can fill the affective and psychomotor ratings automatically when printing
-  const viewerRole = useAuthStore((s) => s.role)
-  const canAutoTraits = viewerRole === 'Admin' || viewerRole === 'Headmaster'
+
+  // The Admin and Head Teacher / Principal can fill the affective and psychomotor ratings automatically when printing
+  const canAutoTraits = role === 'Admin' || role === 'Headmaster'
   const [autoTraitsOn, setAutoTraitsOn] = useState(false)
   const [traitSeed, setTraitSeed] = useState(1)
 
@@ -31,210 +119,206 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
   // Works out everything on one student's report sheet.
   // Used for a single card and, student by student, for a whole class.
   const loadReportData = async (studentId) => {
-    {
-      const [
-        studentRes, gradesRes, attendanceRes,
-        reportCardRes, schoolRes, termRes,
-      ] = await Promise.all([
-        supabase.from('students')
-          .select('*, classes(id, name, section), arms(name, department_id), sessions(name)')
-          .eq('id', studentId).single(),
-        supabase.from('grades')
-          .select('*, subjects(name)')
-          .eq('student_id', studentId)
-          .eq('term_id', termId)
-          .order('subjects(name)'),
-        supabase.from('attendance')
-          .select('status')
-          .eq('student_id', studentId)
-          .eq('term_id', termId),
-        supabase.from('report_cards')
-          .select('*, next_class:classes(name)')
-          .eq('student_id', studentId)
-          .eq('term_id', termId)
-          .single(),
-        supabase.from('schools')
-          .select('*, score_config, grade_scale, report_settings, logo_url')
-          .eq('id', schoolId).single(),
-        supabase.from('terms').select('*').eq('id', termId).single(),
-      ])
-
-      const student = studentRes.data
-      let grades = gradesRes.data || []
-      const attendance = attendanceRes.data || []
-      const reportCard = reportCardRes.data
-      const term = termRes.data
-      const schoolData = schoolRes.data
-
-      let usesDepartments = false
-      // Departments: hide subjects that are not part of this student's department
-      if (schoolData?.department_section_id && schoolData?.department_mode && grades.length > 0) {
-        const { data: deptSection } = await supabase
-          .from('school_sections').select('name').eq('id', schoolData.department_section_id).single()
-        if (deptSection?.name && deptSection.name === student.classes?.section) {
-          usesDepartments = true
-          const studentDepartmentId = schoolData.department_mode === 'by_arm'
-            ? student.arms?.department_id
-            : student.department_id
-          const subjectsWithLinks = await attachDepartmentLinks(grades.map(g => ({ id: g.subject_id })))
-          grades = grades.filter(g =>
-            subjectFitsDepartment(subjectsWithLinks.find(s => s.id === g.subject_id), studentDepartmentId)
-          )
-        }
-      }
-
-      // Fetch quality traits
-      const { data: traits } = await supabase
-        .from('quality_traits')
-        .select('*')
-        .eq('school_id', schoolId)
-        .eq('is_active', true)
-        .order('order_number')
-
-      // Fetch social qualities scores
-      const qualityQuery = supabase
-        .from('social_qualities')
-        .select('*')
-        .eq('class_id', student.class_id)
+    const [
+      studentRes, gradesRes, attendanceRes,
+      reportCardRes, schoolRes, termRes,
+    ] = await Promise.all([
+      supabase.from('students')
+        .select('*, classes(id, name, section), arms(name, department_id), sessions(name)')
+        .eq('id', studentId).single(),
+      supabase.from('grades')
+        .select('*, subjects(name)')
+        .eq('student_id', studentId)
         .eq('term_id', termId)
-      if (student.arm_id) qualityQuery.eq('arm_id', student.arm_id)
-      else qualityQuery.is('arm_id', null)
-      const { data: qualityData } = await qualityQuery.single()
+        .order('subjects(name)'),
+      supabase.from('attendance')
+        .select('status')
+        .eq('student_id', studentId)
+        .eq('term_id', termId),
+      supabase.from('report_cards')
+        .select('*, next_class:classes(name)')
+        .eq('student_id', studentId)
+        .eq('term_id', termId)
+        .single(),
+      supabase.from('schools')
+        .select('*, score_config, grade_scale, report_settings, logo_url')
+        .eq('id', schoolId).single(),
+      supabase.from('terms').select('*').eq('id', termId).single(),
+    ])
 
-      // Get classmates for position calculation.
-      // Departments grouped "by arm": Science, Arts and Commerce each rank on their own, so only the
-      // students of the same arm are compared. Everywhere else the whole class is compared.
-      const rankByArm = usesDepartments && schoolData.department_mode === 'by_arm' && !!student.arm_id
-      // A parent cannot read other children's records, so a protected database function hands over
-      // only what ranking needs (ids, arm, department) for the class of their own child
-      let classmateRows
-      if (role === 'Parent') {
-        const { data: roster } = await supabase.rpc('report_card_classmates', { p_student_id: studentId })
-        classmateRows = (roster || []).filter(s => !rankByArm || s.arm_id === student.arm_id)
-      } else {
-        let classmateQuery = supabase
-          .from('students')
-          .select('id, arm_id, department_id')
-          .eq('class_id', student.class_id)
-          .eq('status', 'Active')
-        if (rankByArm) classmateQuery = classmateQuery.eq('arm_id', student.arm_id)
-        const { data } = await classmateQuery
-        classmateRows = data
-      }
+    const student = studentRes.data
+    let grades = gradesRes.data || []
+    const attendance = attendanceRes.data || []
+    const reportCard = reportCardRes.data
+    const term = termRes.data
+    const schoolData = schoolRes.data
 
-      const allStudentIds = classmateRows?.map(s => s.id) || []
-
-      // For a parent the class marks come from the protected function, and only once the card is published
-      let rawGrades
-      if (role === 'Parent') {
-        const { data: classGrades } = await supabase
-          .rpc('report_card_classmate_grades', { p_student_id: studentId, p_term_id: termId })
-        const wanted = new Set(allStudentIds)
-        rawGrades = (classGrades || []).filter(g => wanted.has(g.student_id))
-      } else {
-        const { data } = await supabase
-          .from('grades')
-          .select('student_id, total, subject_id')
-          .eq('term_id', termId)
-          .in('student_id', allStudentIds)
-        rawGrades = data
-      }
-
-      // Count only the subjects each classmate really takes, so a subject outside someone's
-      // department never changes anyone's total or position
-      let allGrades = rawGrades
-      if (usesDepartments && rawGrades?.length > 0) {
-        const { data: armRows } = await supabase
-          .from('arms').select('id, department_id').eq('class_id', student.class_id)
-        const armDepartment = {}
-        armRows?.forEach(a => { armDepartment[a.id] = a.department_id })
-        const departmentByStudent = {}
-        classmateRows?.forEach(s => {
-          departmentByStudent[s.id] = schoolData.department_mode === 'by_arm'
-            ? armDepartment[s.arm_id]
-            : s.department_id
-        })
-        const uniqueSubjects = [...new Set(rawGrades.map(g => g.subject_id))].map(id => ({ id }))
-        const linkedSubjects = await attachDepartmentLinks(uniqueSubjects)
-        allGrades = rawGrades.filter(g =>
-          subjectFitsDepartment(linkedSubjects.find(s => s.id === g.subject_id), departmentByStudent[g.student_id])
+    let usesDepartments = false
+    // Departments: hide subjects that are not part of this student's department
+    if (schoolData?.department_section_id && schoolData?.department_mode && grades.length > 0) {
+      const { data: deptSection } = await supabase
+        .from('school_sections').select('name').eq('id', schoolData.department_section_id).single()
+      if (deptSection?.name && deptSection.name === student.classes?.section) {
+        usesDepartments = true
+        const studentDepartmentId = schoolData.department_mode === 'by_arm'
+          ? student.arms?.department_id
+          : student.department_id
+        const subjectsWithLinks = await attachDepartmentLinks(grades.map(g => ({ id: g.subject_id })))
+        grades = grades.filter(g =>
+          subjectFitsDepartment(subjectsWithLinks.find(s => s.id === g.subject_id), studentDepartmentId)
         )
       }
+    }
 
-      // Overall position
-      const studentTotals = {}
-      allStudentIds.forEach(id => { studentTotals[id] = 0 })
-      allGrades?.forEach(g => {
-        studentTotals[g.student_id] = (studentTotals[g.student_id] || 0) + Number(g.total || 0)
+    // Fetch quality traits
+    const { data: traits } = await supabase
+      .from('quality_traits')
+      .select('*')
+      .eq('school_id', schoolId)
+      .eq('is_active', true)
+      .order('order_number')
+
+    // Fetch social qualities scores
+    const qualityQuery = supabase
+      .from('social_qualities')
+      .select('*')
+      .eq('class_id', student.class_id)
+      .eq('term_id', termId)
+    if (student.arm_id) qualityQuery.eq('arm_id', student.arm_id)
+    else qualityQuery.is('arm_id', null)
+    const { data: qualityData } = await qualityQuery.single()
+
+    // Get classmates for position calculation.
+    // Departments grouped "by arm": Science, Arts and Commerce each rank on their own, so only the
+    // students of the same arm are compared. Everywhere else the whole class is compared.
+    const rankByArm = usesDepartments && schoolData.department_mode === 'by_arm' && !!student.arm_id
+    // A parent cannot read other children's records, so a protected database function hands over
+    // only what ranking needs (ids, arm, department) for the class of their own child
+    let classmateRows
+    if (role === 'Parent') {
+      const { data: roster } = await supabase.rpc('report_card_classmates', { p_student_id: studentId })
+      classmateRows = (roster || []).filter(s => !rankByArm || s.arm_id === student.arm_id)
+    } else {
+      let classmateQuery = supabase
+        .from('students')
+        .select('id, arm_id, department_id')
+        .eq('class_id', student.class_id)
+        .eq('status', 'Active')
+      if (rankByArm) classmateQuery = classmateQuery.eq('arm_id', student.arm_id)
+      const { data } = await classmateQuery
+      classmateRows = data
+    }
+
+    const allStudentIds = classmateRows?.map(s => s.id) || []
+
+    // For a parent the class marks come from the protected function, and only once the card is published
+    let rawGrades
+    if (role === 'Parent') {
+      const { data: classGrades } = await supabase
+        .rpc('report_card_classmate_grades', { p_student_id: studentId, p_term_id: termId })
+      const wanted = new Set(allStudentIds)
+      rawGrades = (classGrades || []).filter(g => wanted.has(g.student_id))
+    } else {
+      const { data } = await supabase
+        .from('grades')
+        .select('student_id, total, subject_id')
+        .eq('term_id', termId)
+        .in('student_id', allStudentIds)
+      rawGrades = data
+    }
+
+    // Count only the subjects each classmate really takes, so a subject outside someone's
+    // department never changes anyone's total or position
+    let allGrades = rawGrades
+    if (usesDepartments && rawGrades?.length > 0) {
+      const { data: armRows } = await supabase
+        .from('arms').select('id, department_id').eq('class_id', student.class_id)
+      const armDepartment = {}
+      armRows?.forEach(a => { armDepartment[a.id] = a.department_id })
+      const departmentByStudent = {}
+      classmateRows?.forEach(s => {
+        departmentByStudent[s.id] = schoolData.department_mode === 'by_arm'
+          ? armDepartment[s.arm_id]
+          : s.department_id
       })
-      const myTotal = studentTotals[studentId] || 0
-      const overallPosition = Object.values(studentTotals).filter(t => t > myTotal).length + 1
-      const totalStudents = allStudentIds.length
-
-      // Subject positions
-      const subjectPositions = {}
-      const subjectAverages = {}
-      const subjectHighest = {}
-      const subjectLowest = {}
-      grades.forEach(grade => {
-        const subjectGrades = allGrades?.filter(g => g.subject_id === grade.subject_id) || []
-        const mySubjectScore = Number(grade.total || 0)
-        const pos = subjectGrades.filter(g => Number(g.total || 0) > mySubjectScore).length + 1
-        subjectPositions[grade.subject_id] = pos
-
-        // Class average per subject
-        const sum = subjectGrades.reduce((s, g) => s + Number(g.total || 0), 0)
-        subjectAverages[grade.subject_id] = subjectGrades.length > 0
-          ? (sum / subjectGrades.length).toFixed(1) : 0
-
-        // Highest and lowest mark in the class (a zero counts as "not entered")
-        const entered = subjectGrades.map(g => Number(g.total || 0)).filter(t => t > 0)
-        subjectHighest[grade.subject_id] = entered.length > 0 ? Math.max(...entered) : 0
-        subjectLowest[grade.subject_id] = entered.length > 0 ? Math.min(...entered) : 0
-      })
-
-      // Attendance
-      const totalPresent = attendance.filter(a =>
-        a.status === 'Present' || a.status === 'Late'
-      ).length
-      const totalDays = attendance.length
-      const attendancePct = totalDays > 0
-        ? Math.round((totalPresent / totalDays) * 100) : 0
-
-      // Scores
-      const totalObtainable = grades.length * 100
-      const totalObtained = grades.reduce((s, g) => s + Number(g.total || 0), 0)
-      const average = grades.length > 0
-        ? (totalObtained / grades.length).toFixed(1) : 0
-
-      const gradeScale = schoolData?.grade_scale || []
-      const overallGrade = gradeScale.find(g =>
-        Number(average) >= g.min && Number(average) <= g.max
+      const uniqueSubjects = [...new Set(rawGrades.map(g => g.subject_id))].map(id => ({ id }))
+      const linkedSubjects = await attachDepartmentLinks(uniqueSubjects)
+      allGrades = rawGrades.filter(g =>
+        subjectFitsDepartment(linkedSubjects.find(s => s.id === g.subject_id), departmentByStudent[g.student_id])
       )
-      const scoreConfig = schoolData?.score_config || { max_ca1: 20, max_ca2: 20, max_exam: 60 }
-      const reportSettings = schoolData?.report_settings || {}
-      const section = student.classes?.section
+    }
 
-      const sectionSettings = getSectionReportSettings(reportSettings, section)
-      const usePosition = sectionSettings.use_position
-      const useGrade = sectionSettings.use_grade
-      const showSubjectPosition = sectionSettings.show_subject_position
+    // Overall position
+    const studentTotals = {}
+    allStudentIds.forEach(id => { studentTotals[id] = 0 })
+    allGrades?.forEach(g => {
+      studentTotals[g.student_id] = (studentTotals[g.student_id] || 0) + Number(g.total || 0)
+    })
+    const myTotal = studentTotals[studentId] || 0
+    const overallPosition = Object.values(studentTotals).filter(t => t > myTotal).length + 1
+    const totalStudents = allStudentIds.length
 
-      return {
-        schoolData,
-        data: {
-          student, grades, attendance: { totalPresent, totalDays, attendancePct },
-          reportCard, totalObtainable, totalObtained,
-          average: Number(average), overallGrade,
-          overallPosition, totalStudents,
-          subjectPositions, subjectAverages, subjectHighest, subjectLowest,
-          qualityData, term, scoreConfig,
-          gradeScale, traits: traits || [],
-          usePosition, useGrade, showSubjectPosition,
-          showAffective: reportSettings.show_affective !== false,
-          showPsychomotor: reportSettings.show_psychomotor !== false,
-        },
-      }
+    // Subject positions, class average, highest and lowest
+    const subjectPositions = {}
+    const subjectAverages = {}
+    const subjectHighest = {}
+    const subjectLowest = {}
+    grades.forEach(grade => {
+      const subjectGrades = allGrades?.filter(g => g.subject_id === grade.subject_id) || []
+      const mySubjectScore = Number(grade.total || 0)
+      subjectPositions[grade.subject_id] =
+        subjectGrades.filter(g => Number(g.total || 0) > mySubjectScore).length + 1
+
+      const sum = subjectGrades.reduce((s, g) => s + Number(g.total || 0), 0)
+      subjectAverages[grade.subject_id] = subjectGrades.length > 0
+        ? (sum / subjectGrades.length).toFixed(1) : 0
+
+      // A zero counts as "not entered"
+      const entered = subjectGrades.map(g => Number(g.total || 0)).filter(t => t > 0)
+      subjectHighest[grade.subject_id] = entered.length > 0 ? Math.max(...entered) : 0
+      subjectLowest[grade.subject_id] = entered.length > 0 ? Math.min(...entered) : 0
+    })
+
+    // Attendance
+    const totalPresent = attendance.filter(a =>
+      a.status === 'Present' || a.status === 'Late'
+    ).length
+    const totalDays = attendance.length
+    const attendancePct = totalDays > 0
+      ? Math.round((totalPresent / totalDays) * 100) : 0
+
+    // Scores
+    const totalObtainable = grades.length * 100
+    const totalObtained = grades.reduce((s, g) => s + Number(g.total || 0), 0)
+    const average = grades.length > 0
+      ? (totalObtained / grades.length).toFixed(1) : 0
+
+    const gradeScale = schoolData?.grade_scale || []
+    const overallGrade = gradeScale.find(g =>
+      Number(average) >= g.min && Number(average) <= g.max
+    )
+    const scoreConfig = schoolData?.score_config || { max_ca1: 20, max_ca2: 20, max_exam: 60 }
+    const reportSettings = schoolData?.report_settings || {}
+    const section = student.classes?.section
+
+    const sectionSettings = getSectionReportSettings(reportSettings, section)
+
+    return {
+      schoolData,
+      data: {
+        student, grades, attendance: { totalPresent, totalDays, attendancePct },
+        reportCard, totalObtainable, totalObtained,
+        average: Number(average), overallGrade,
+        overallPosition, totalStudents,
+        subjectPositions, subjectAverages, subjectHighest, subjectLowest,
+        qualityData, term, scoreConfig,
+        gradeScale, traits: traits || [],
+        usePosition: sectionSettings.use_position,
+        useGrade: sectionSettings.use_grade,
+        showSubjectPosition: sectionSettings.show_subject_position,
+        showAffective: reportSettings.show_affective !== false,
+        showPsychomotor: reportSettings.show_psychomotor !== false,
+      },
     }
   }
 
@@ -270,96 +354,15 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
     }
   }
 
-  // One document with every sheet on its own page
-  const handlePrintBatch = () => {
-    const sheetsHtml = batchSheets.map(r => {
-      const html = renderSheet(r.data, r.schoolData)
-      return `<div class="sheet">${html.split('<body>')[1].split('</body>')[0]}</div>`
-    }).join('')
-
-    const html = `<!DOCTYPE html>
-      <html>
-      <head>
-        <title>Report Cards</title>
-        <style>
-          * { box-sizing:border-box; }
-          html, body { margin:0 !important; padding:0 !important; }
-          body { font-family:Arial,sans-serif; font-size:9px; color:#111; }
-          .sheet {
-            width:200mm;
-            height:287mm;
-            padding:0;
-            margin:0;
-            page-break-after:always;
-            break-after:page;
-            overflow:hidden;
-          }
-          .sheet:last-child { page-break-after:auto; break-after:auto; }
-          .report-sheet {
-            width:100%;
-            min-height:287mm;
-            display:flex;
-            flex-direction:column;
-            justify-content:space-between;
-            transform-origin:top left;
-          }
-          .report-sheet > table, .report-sheet > div { flex:0 0 auto; width:100%; }
-          table { border-collapse:collapse; }
-          @page { size:A4 portrait; margin:5mm; }
-          @media print {
-            .sheet { page-break-inside:avoid; break-inside:avoid; }
-          }
-        </style>
-      </head>
-      <body>${sheetsHtml}</body>
-      </html>`
-
-    const printWindow = window.open('', '_blank', 'width=850,height=1100')
-    printWindow.document.write(html)
-    printWindow.document.close()
-    printWindow.focus()
-    setTimeout(() => {
-      const sheets = printWindow.document.querySelectorAll('.report-sheet')
-      sheets.forEach(sheet => {
-        const availableHeight = 287 * 96 / 25.4
-        sheet.style.transform = 'none'
-        sheet.style.width = '100%'
-        sheet.style.height = 'auto'
-        const contentHeight = sheet.scrollHeight
-        const scale = Math.min(1, availableHeight / contentHeight)
-        sheet.style.transformOrigin = 'top left'
-        sheet.style.transform = `scale(${scale})`
-        sheet.style.width = `${100 / scale}%`
-        sheet.style.height = `${availableHeight / scale}px`
-      })
-      printWindow.print()
-    }, 900)
-  }
-
-  const ordinal = (n) => {
-    const s = ['th', 'st', 'nd', 'rd']
-    const v = n % 100
-    return n + (s[(v - 20) % 10] || s[v] || s[0])
-  }
-
-  const getGradeForScore = (score, gradeScale) => {
-    const found = gradeScale?.find(g => Number(score) >= g.min && Number(score) <= g.max)
-    return found?.grade || '—'
-  }
-
-  const buildPrintHTML = (override) => {
-    const useData = override ? override.data : data
-    const useSchool = override ? override.school : school
-    if (!useData || !useSchool) return ''
-    return renderSheet(useData, useSchool)
-  }
-
-  // The report sheet itself, for one student's data
+  /* ------------------------------------------------------------------------ */
+  /*  The report sheet itself, for one student's data                         */
+  /*  Returns one <div class="sheet"> = one A4 page.                          */
+  /* ------------------------------------------------------------------------ */
   const renderSheet = (reportData, school) => {
     const {
       student, grades, attendance, reportCard,
       totalObtainable, totalObtained, average,
-      overallGrade, overallPosition, totalStudents,
+      overallPosition, totalStudents,
       subjectPositions, subjectAverages, subjectHighest, subjectLowest,
       qualityData, term, scoreConfig, gradeScale,
       traits, usePosition, useGrade, showSubjectPosition,
@@ -367,6 +370,9 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
     } = reportData
 
     const section = student.classes?.section
+    const showPromotion = isThirdTerm(term)
+    const headTitle = getHeadTitle(school, section)
+
     // When ticked at printing, every trait gets a rating of 3, 4 or 5; otherwise the class ratings the teacher saved
     const shownQuality = canAutoTraits && autoTraitsOn
       ? withAutoTraits(qualityData, traits, student.id, traitSeed)
@@ -374,12 +380,14 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
     const affectiveTraits = traits.filter(t => t.category === 'affective')
     const psychomotorSkills = traits.filter(t => t.category === 'psychomotor')
 
+    const cell = 'padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-size:9px'
+
     const gradesRows = grades.map((grade, i) => {
       const subjectPos = showSubjectPosition
-        ? `<td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db">${ordinal(subjectPositions[grade.subject_id] || 1)}</td>`
+        ? `<td style="${cell}">${ordinal(subjectPositions[grade.subject_id] || 1)}</td>`
         : ''
       const gradeCell = useGrade
-        ? `<td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-weight:700;color:${
+        ? `<td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-size:9px;font-weight:700;color:${
             grade.grade === 'A' ? '#16a34a' :
             grade.grade === 'B' ? '#2563eb' :
             grade.grade === 'C' ? '#d97706' : '#ef4444'
@@ -389,13 +397,13 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
       return `
         <tr style="background:${i % 2 === 0 ? '#fff' : '#f9fafb'}">
           <td style="padding:2px 6px;border:1px solid #d1d5db;font-size:9px">${grade.subjects?.name || ''}</td>
-          <td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-size:9px">${grade.ca1 ?? 0}</td>
-          <td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-size:9px">${grade.ca2 ?? 0}</td>
-          <td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-size:9px">${grade.exam_score ?? 0}</td>
-          <td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-weight:700;color:#1E3A8A;font-size:9px">${grade.total ?? 0}</td>
-          <td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-size:9px">${subjectAverages[grade.subject_id] ?? 0}</td>
-          <td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-size:9px">${subjectHighest[grade.subject_id] ?? 0}</td>
-          <td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-size:9px">${subjectLowest[grade.subject_id] ?? 0}</td>
+          <td style="${cell}">${grade.ca1 ?? 0}</td>
+          <td style="${cell}">${grade.ca2 ?? 0}</td>
+          <td style="${cell}">${grade.exam_score ?? 0}</td>
+          <td style="${cell};font-weight:700;color:#1E3A8A">${grade.total ?? 0}</td>
+          <td style="${cell}">${subjectAverages[grade.subject_id] ?? 0}</td>
+          <td style="${cell}">${subjectHighest[grade.subject_id] ?? 0}</td>
+          <td style="${cell}">${subjectLowest[grade.subject_id] ?? 0}</td>
           ${subjectPos}
           ${gradeCell}
           <td style="padding:2px 4px;text-align:center;border:1px solid #d1d5db;font-size:8px">${grade.remark ?? '—'}</td>
@@ -404,31 +412,50 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
       `
     }).join('')
 
-    // Affective traits checkboxes
+    const ratingChecks = (score) => [1, 2, 3, 4, 5].map(n =>
+      `<td style="text-align:center;border:1px solid #d1d5db;width:16px;font-size:10px">${score >= n ? '✓' : ''}</td>`
+    ).join('')
+
     const affectiveRows = affectiveTraits.map(trait => {
       const score = shownQuality?.trait_scores?.[trait.id] || shownQuality?.[trait.key] || 0
-      const checks = [1,2,3,4,5].map(n =>
-        `<td style="text-align:center;border:1px solid #d1d5db;width:16px;font-size:10px">${score >= n ? '✓' : ''}</td>`
-      ).join('')
-      return `<tr><td style="padding:1px 4px;border:1px solid #d1d5db;font-size:8px">${trait.name}</td>${checks}</tr>`
+      return `<tr><td style="padding:1px 4px;border:1px solid #d1d5db;font-size:8px">${trait.name}</td>${ratingChecks(score)}</tr>`
     }).join('')
 
-    // Psychomotor skills checkboxes
     const psychomotorRows = psychomotorSkills.map(skill => {
       const score = shownQuality?.trait_scores?.[skill.id] || 0
-      const checks = [1,2,3,4,5].map(n =>
-        `<td style="text-align:center;border:1px solid #d1d5db;width:16px;font-size:10px">${score >= n ? '✓' : ''}</td>`
-      ).join('')
-      return `<tr><td style="padding:1px 4px;border:1px solid #d1d5db;font-size:8px">${skill.name}</td>${checks}</tr>`
+      return `<tr><td style="padding:1px 4px;border:1px solid #d1d5db;font-size:8px">${skill.name}</td>${ratingChecks(score)}</tr>`
     }).join('')
+
+    const ratingHeader = [1, 2, 3, 4, 5].map(n =>
+      `<td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">${n}</td>`
+    ).join('')
 
     const gradeKey = gradeScale.map(g =>
       `<span style="margin-right:8px"><b>${g.grade}</b> ${g.remark} (${g.min}-${g.max})</span>`
     ).join('')
 
-    const positionHTML = usePosition
-      ? `<tr><td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;font-weight:600">No. in Class</td><td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;text-align:center">${totalStudents}</td></tr>
-         <tr><td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;font-weight:600">Position</td><td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;text-align:center;font-weight:700;color:#1E3A8A">${ordinal(overallPosition)}</td></tr>`
+    // Position: shown big and bold so a parent sees it at a glance
+    const positionBanner = usePosition
+      ? `<div style="text-align:center;border:3px solid #1E3A8A;background:#eff6ff;padding:4px;margin-bottom:6px">
+           <span style="font-size:11px;font-weight:700;letter-spacing:1px">POSITION IN CLASS: </span>
+           <span style="font-size:26px;font-weight:900;color:#1E3A8A">${ordinal(overallPosition)}</span>
+           <span style="font-size:11px;font-weight:700"> OUT OF ${totalStudents}</span>
+         </div>`
+      : ''
+
+    const classSizeRow = usePosition
+      ? `<tr>
+           <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;font-weight:600">No. in Class</td>
+           <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;text-align:center">${totalStudents}</td>
+         </tr>`
+      : ''
+
+    // Promotion is decided in the third term only
+    const promotionRow = showPromotion
+      ? `<tr>
+           <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;font-weight:600">PROMOTION</td>
+           <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;text-align:center;font-weight:700;color:${reportCard?.promotion_status === 'Demoted' ? '#ef4444' : '#16a34a'}">${reportCard?.promotion_status || 'Promoted'}</td>
+         </tr>`
       : ''
 
     const subjectPosHeader = showSubjectPosition
@@ -439,34 +466,12 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
       ? `<th style="padding:3px 4px;border:1px solid #6b7280;font-size:8px;background:#1E3A8A;color:white">GRADE</th>`
       : ''
 
-    return `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Report Card - ${student?.first_name} ${student?.last_name}</title>
-        <style>
-          * { box-sizing:border-box; }
-          html, body { margin:0 !important; padding:0 !important; }
-          body { font-family:Arial,sans-serif; font-size:9px; color:#111; }
-          .report-sheet {
-            width:100%;
-            min-height:287mm;
-            display:flex;
-            flex-direction:column;
-            justify-content:space-between;
-            transform-origin:top left;
-          }
-          .report-sheet > table, .report-sheet > div { flex:0 0 auto; width:100%; }
-          table { border-collapse:collapse; }
-          @page { size:A4 portrait; margin:5mm; }
-          @media print {
-            html, body { width:200mm; height:287mm; }
-            .report-sheet { page-break-inside:avoid; break-inside:avoid; }
-          }
-        </style>
-      </head>
-      <body>
-      <main class="report-sheet">
+    const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-GB') : '—'
+    const today = new Date().toLocaleDateString('en-GB')
+    const blankLine = '___________________________________________'
+
+    const sheetHtml = `
+      <div class="sheet">
 
         <!-- HEADER -->
         <table style="width:100%;margin-bottom:6px">
@@ -492,6 +497,9 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
           ${student?.sessions?.name || ''} ${term?.name || ''} REPORT SHEET
         </div>
 
+        <!-- POSITION -->
+        ${positionBanner}
+
         <!-- TOP SECTION: Student Info | Attendance | Summary -->
         <table style="width:100%;margin-bottom:6px;border:1px solid #d1d5db">
           <tr>
@@ -505,7 +513,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
                 </tr>
                 <tr>
                   <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;font-weight:600">Date Of Birth</td>
-                  <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px">${student?.date_of_birth ? new Date(student.date_of_birth).toLocaleDateString('en-GB') : '—'}</td>
+                  <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px">${fmtDate(student?.date_of_birth)}</td>
                 </tr>
                 <tr>
                   <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;font-weight:600">Sex</td>
@@ -543,9 +551,9 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
                   <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;text-align:center">Next Term Begins</td>
                 </tr>
                 <tr>
-                  <td style="padding:4px;border:1px solid #d1d5db;font-size:9px;text-align:center">${term?.start_date ? new Date(term.start_date).toLocaleDateString('en-GB') : '—'}</td>
-                  <td style="padding:4px;border:1px solid #d1d5db;font-size:9px;text-align:center">${term?.end_date ? new Date(term.end_date).toLocaleDateString('en-GB') : '—'}</td>
-                  <td style="padding:4px;border:1px solid #d1d5db;font-size:9px;text-align:center">${term?.next_term_begins ? new Date(term.next_term_begins).toLocaleDateString('en-GB') : '—'}</td>
+                  <td style="padding:4px;border:1px solid #d1d5db;font-size:9px;text-align:center">${fmtDate(term?.start_date)}</td>
+                  <td style="padding:4px;border:1px solid #d1d5db;font-size:9px;text-align:center">${fmtDate(term?.end_date)}</td>
+                  <td style="padding:4px;border:1px solid #d1d5db;font-size:9px;text-align:center">${fmtDate(term?.next_term_begins)}</td>
                 </tr>
               </table>
             </td>
@@ -565,18 +573,15 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
                   <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;font-weight:600">AVERAGE PERCENTAGE</td>
                   <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:9px;text-align:center;font-weight:700">${average}</td>
                 </tr>
-                ${positionHTML}
-                <tr>
-                  <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;font-weight:600">PROMOTION</td>
-                  <td style="padding:2px 4px;border:1px solid #d1d5db;font-size:8px;text-align:center;font-weight:700;color:${reportCard?.promotion_status === 'Demoted' ? '#ef4444' : '#16a34a'}">${reportCard?.promotion_status || 'Promoted'}</td>
-                </tr>
+                ${classSizeRow}
+                ${promotionRow}
               </table>
             </td>
           </tr>
         </table>
 
         <!-- ACADEMIC PERFORMANCE -->
-        <div style="font-size:9px;font-weight:700;text-align:center;background:#e5e7eb;padding:3px;border:1px solid #d1d5db;margin-bottom:0">
+        <div style="font-size:9px;font-weight:700;text-align:center;background:#e5e7eb;padding:3px;border:1px solid #d1d5db">
           ACADEMIC PERFORMANCE
         </div>
         <table style="width:100%;margin-bottom:4px">
@@ -613,11 +618,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
               <table style="width:100%;border-collapse:collapse">
                 <tr>
                   <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 4px;border:1px solid #d1d5db;text-align:center">AFFECTIVE TRAITS</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">1</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">2</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">3</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">4</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">5</td>
+                  ${ratingHeader}
                 </tr>
                 ${affectiveRows}
               </table>
@@ -629,11 +630,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
               <table style="width:100%;border-collapse:collapse">
                 <tr>
                   <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 4px;border:1px solid #d1d5db;text-align:center">PSYCHOMOTOR SKILLS</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">1</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">2</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">3</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">4</td>
-                  <td style="background:#e5e7eb;font-weight:700;font-size:8px;padding:2px 0;border:1px solid #d1d5db;text-align:center">5</td>
+                  ${ratingHeader}
                 </tr>
                 ${psychomotorRows}
                 <tr>
@@ -654,68 +651,57 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
         <table style="width:100%;border-collapse:collapse;margin-top:4px">
           <tr>
             <td style="padding:4px 6px;border:1px solid #d1d5db;font-size:9px">
-              <b>Class Teacher's Comments:</b> ${reportCard?.teacher_remark || '___________________________________________'}
+              <b>Class Teacher's Comments:</b> ${reportCard?.teacher_remark || blankLine}
               &nbsp;&nbsp;&nbsp; <b>Sign.:</b> _____________________
-              &nbsp;&nbsp;&nbsp; <b>Date:</b> ${new Date().toLocaleDateString('en-GB')}
+              &nbsp;&nbsp;&nbsp; <b>Date:</b> ${today}
             </td>
           </tr>
           <tr>
             <td style="padding:4px 6px;border:1px solid #d1d5db;font-size:9px">
-              <b>HeadTeacher's Comments:</b> ${reportCard?.head_remark || '___________________________________________'}
+              <b>${headTitle}'s Comments:</b> ${reportCard?.head_remark || blankLine}
               &nbsp;&nbsp;&nbsp; <b>Sign.:</b> _____________________
-              &nbsp;&nbsp;&nbsp; <b>Date:</b> ${new Date().toLocaleDateString('en-GB')}
+              &nbsp;&nbsp;&nbsp; <b>Date:</b> ${today}
             </td>
           </tr>
         </table>
 
-        <!-- PARENT SIGNATURE & SCHOOL STAMP -->
-        <table style="width:100%;border-collapse:collapse;margin-top:6px">
+        <!-- SCHOOL STAMP -->
+        <table style="width:40%;border-collapse:collapse;margin-top:6px;margin-left:auto">
           <tr>
-            <td style="width:60%;padding:6px;border:1px solid #d1d5db;font-size:9px;vertical-align:bottom;height:70px">
-              <b>Parent/Guardian's Signature:</b> ________________________ &nbsp;&nbsp; <b>Date:</b> ______________
-            </td>
-            <td style="width:40%;padding:6px;border:1px solid #d1d5db;font-size:8px;text-align:center;vertical-align:bottom;height:70px;color:#6b7280">
+            <td style="padding:6px;border:1px solid #d1d5db;font-size:8px;text-align:center;vertical-align:bottom;height:70px;color:#6b7280">
               School Stamp
             </td>
           </tr>
         </table>
 
-      </main>
-      <script>
-        (function () {
-          const sheet = document.querySelector('.report-sheet')
-          if (!sheet) return
-          const fit = () => {
-            const availableHeight = 287 * 96 / 25.4
-            sheet.style.transform = 'none'
-            sheet.style.width = '100%'
-            sheet.style.height = 'auto'
-            const contentHeight = sheet.scrollHeight
-            const scale = Math.min(1, availableHeight / contentHeight)
-            sheet.style.transformOrigin = 'top left'
-            sheet.style.transform = `scale(${scale})`
-            sheet.style.width = `${100 / scale}%`
-            sheet.style.height = `${availableHeight / scale}px`
-          }
-          window.addEventListener('load', () => setTimeout(fit, 150))
-          window.addEventListener('beforeprint', fit)
-        })()
-      </script>
-      </body>
-      </html>
+      </div>
     `
+
+    // Every font size scales with --k, so the fit script can enlarge or shrink the whole sheet at once
+    return sheetHtml.replace(/font-size:(\d+(?:\.\d+)?)px/g, 'font-size:calc($1px * var(--k, 1))')
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /*  Printing                                                                */
+  /* ------------------------------------------------------------------------ */
+
+  // One document with every student's sheet on its own page
+  const handlePrintBatch = () => {
+    const sheetsHtml = batchSheets.map(r => renderSheet(r.data, r.schoolData)).join('')
+    openPrintWindow(buildDocument('Report Cards', sheetsHtml))
   }
 
   const handlePrint = () => {
-    const html = buildPrintHTML()
-    const printWindow = window.open('', '_blank', 'width=850,height=1100')
-    printWindow.document.write(html)
-    printWindow.document.close()
-    printWindow.focus()
-    setTimeout(() => {
-      printWindow.print()
-    }, 500)
+    if (!data || !school) return
+    openPrintWindow(buildDocument(
+      `Report Card - ${data.student?.first_name} ${data.student?.last_name}`,
+      renderSheet(data, school)
+    ))
   }
+
+  /* ------------------------------------------------------------------------ */
+  /*  Batch modal                                                             */
+  /* ------------------------------------------------------------------------ */
 
   if (studentIds) return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -794,19 +780,17 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
 
   if (!data) return null
 
-  const {
-    student, grades, attendance, reportCard,
-    totalObtainable, totalObtained, average,
-    overallGrade, overallPosition, totalStudents,
-    subjectPositions, subjectAverages,
-    qualityData, term, scoreConfig, gradeScale,
-    traits, usePosition, useGrade, showSubjectPosition,
-    showAffective, showPsychomotor,
-  } = data
+  /* ------------------------------------------------------------------------ */
+  /*  Single report card modal                                                */
+  /* ------------------------------------------------------------------------ */
 
-  const affectiveTraits = traits.filter(t => t.category === 'affective')
-  const psychomotorSkills = traits.filter(t => t.category === 'psychomotor')
-  const section = student?.classes?.section
+  const {
+    student, grades,
+    totalObtained, totalObtainable, average,
+    overallGrade, overallPosition,
+    subjectPositions, subjectAverages,
+    scoreConfig, usePosition, useGrade, showSubjectPosition,
+  } = data
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center px-4">
@@ -844,7 +828,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
               onClick={handlePrint}
               className="flex items-center gap-2 bg-primary text-white text-xs font-semibold px-4 py-2 rounded-lg hover:bg-primary-light transition"
             >
-              🖨️ Print / Download PDF
+              🖨️Print / Download PDF
             </button>
             {onClose && (
               <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-gray-100 transition text-gray-500">
