@@ -282,12 +282,33 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
       <head>
         <title>Report Cards</title>
         <style>
-          * { margin:0; padding:0; box-sizing:border-box; }
-          body { font-family:Arial,sans-serif; font-size:10.5px; color:#111; }
-          .sheet { padding:10px; page-break-after:always; }
-          .sheet:last-child { page-break-after:auto; }
+          * { box-sizing:border-box; }
+          html, body { margin:0 !important; padding:0 !important; }
+          body { font-family:Arial,sans-serif; font-size:9px; color:#111; }
+          .sheet {
+            width:200mm;
+            height:287mm;
+            padding:0;
+            margin:0;
+            page-break-after:always;
+            break-after:page;
+            overflow:hidden;
+          }
+          .sheet:last-child { page-break-after:auto; break-after:auto; }
+          .report-sheet {
+            width:100%;
+            min-height:287mm;
+            display:flex;
+            flex-direction:column;
+            justify-content:space-between;
+            transform-origin:top left;
+          }
+          .report-sheet > table, .report-sheet > div { flex:0 0 auto; width:100%; }
           table { border-collapse:collapse; }
-          @page { size:A4; margin:10mm; }
+          @page { size:A4 portrait; margin:5mm; }
+          @media print {
+            .sheet { page-break-inside:avoid; break-inside:avoid; }
+          }
         </style>
       </head>
       <body>${sheetsHtml}</body>
@@ -297,7 +318,22 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
     printWindow.document.write(html)
     printWindow.document.close()
     printWindow.focus()
-    setTimeout(() => { printWindow.print() }, 800)
+    setTimeout(() => {
+      const sheets = printWindow.document.querySelectorAll('.report-sheet')
+      sheets.forEach(sheet => {
+        const availableHeight = 287 * 96 / 25.4
+        sheet.style.transform = 'none'
+        sheet.style.width = '100%'
+        sheet.style.height = 'auto'
+        const contentHeight = sheet.scrollHeight
+        const scale = Math.min(1, availableHeight / contentHeight)
+        sheet.style.transformOrigin = 'top left'
+        sheet.style.transform = `scale(${scale})`
+        sheet.style.width = `${100 / scale}%`
+        sheet.style.height = `${availableHeight / scale}px`
+      })
+      printWindow.print()
+    }, 900)
   }
 
   const ordinal = (n) => {
@@ -409,13 +445,28 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
       <head>
         <title>Report Card - ${student?.first_name} ${student?.last_name}</title>
         <style>
-          * { margin:0; padding:0; box-sizing:border-box; }
-          body { font-family:Arial,sans-serif; font-size:9px; padding:10px; color:#111; }
+          * { box-sizing:border-box; }
+          html, body { margin:0 !important; padding:0 !important; }
+          body { font-family:Arial,sans-serif; font-size:9px; color:#111; }
+          .report-sheet {
+            width:100%;
+            min-height:287mm;
+            display:flex;
+            flex-direction:column;
+            justify-content:space-between;
+            transform-origin:top left;
+          }
+          .report-sheet > table, .report-sheet > div { flex:0 0 auto; width:100%; }
           table { border-collapse:collapse; }
-          @page { size: A4; margin: 10mm; }
+          @page { size:A4 portrait; margin:5mm; }
+          @media print {
+            html, body { width:200mm; height:287mm; }
+            .report-sheet { page-break-inside:avoid; break-inside:avoid; }
+          }
         </style>
       </head>
       <body>
+      <main class="report-sheet">
 
         <!-- HEADER -->
         <table style="width:100%;margin-bottom:6px">
@@ -629,6 +680,27 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
           </tr>
         </table>
 
+      </main>
+      <script>
+        (function () {
+          const sheet = document.querySelector('.report-sheet')
+          if (!sheet) return
+          const fit = () => {
+            const availableHeight = 287 * 96 / 25.4
+            sheet.style.transform = 'none'
+            sheet.style.width = '100%'
+            sheet.style.height = 'auto'
+            const contentHeight = sheet.scrollHeight
+            const scale = Math.min(1, availableHeight / contentHeight)
+            sheet.style.transformOrigin = 'top left'
+            sheet.style.transform = `scale(${scale})`
+            sheet.style.width = `${100 / scale}%`
+            sheet.style.height = `${availableHeight / scale}px`
+          }
+          window.addEventListener('load', () => setTimeout(fit, 150))
+          window.addEventListener('beforeprint', fit)
+        })()
+      </script>
       </body>
       </html>
     `
@@ -772,7 +844,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
               onClick={handlePrint}
               className="flex items-center gap-2 bg-primary text-white text-xs font-semibold px-4 py-2 rounded-lg hover:bg-primary-light transition"
             >
-              🖨️Print / Download PDF
+              🖨️ Print / Download PDF
             </button>
             {onClose && (
               <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-gray-100 transition text-gray-500">
