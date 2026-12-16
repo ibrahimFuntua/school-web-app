@@ -772,7 +772,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
               onClick={handlePrint}
               className="flex items-center gap-2 bg-primary text-white text-xs font-semibold px-4 py-2 rounded-lg hover:bg-primary-light transition"
             >
-              🖨️ Print / Download PDF
+              🖨️Print / Download PDF
             </button>
             {onClose && (
               <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-gray-100 transition text-gray-500">
