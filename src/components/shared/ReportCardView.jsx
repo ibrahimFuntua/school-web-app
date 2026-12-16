@@ -610,7 +610,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
           </tr>
           <tr>
             <td style="padding:4px 6px;border:1px solid #d1d5db;font-size:9px">
-              <b>HeadTeacher's Comments:</b> ${reportCard?.head_remark || '___________________________________________'}
+              <b>Principal's Comments:</b> ${reportCard?.head_remark || '___________________________________________'}
               &nbsp;&nbsp;&nbsp; <b>Sign.:</b> _____________________
               &nbsp;&nbsp;&nbsp; <b>Date:</b> ${new Date().toLocaleDateString('en-GB')}
             </td>
