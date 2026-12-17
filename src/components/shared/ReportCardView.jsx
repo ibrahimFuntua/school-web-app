@@ -450,7 +450,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
             </td>
             <td style="text-align:center;vertical-align:middle">
               <div style="font-size:18px;font-weight:700;text-transform:uppercase">${school.name || 'School Name'}</div>
-              <div style="font-size:9px">(${section || ''})</div>
+              
               ${school.address ? `<div style="font-size:9px">${school.address}</div>` : ''}
               ${school.motto ? `<div style="font-size:9px">Motto: ${school.motto}</div>` : ''}
             </td>
@@ -461,6 +461,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
         <!-- TITLE -->
         <div style="text-align:center;font-size:11px;font-weight:700;margin-bottom:6px;text-transform:uppercase">
           ${student?.sessions?.name || ''} ${term?.name || ''} REPORT SHEET
+          <div style="font-size:9px">(${section || ''})</div>
         </div>
 
         <!-- TOP SECTION: Student Info | Attendance | Summary -->
@@ -625,14 +626,14 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
         <table style="width:100%;border-collapse:collapse;margin-top:4px">
           <tr>
             <td style="padding:4px 6px;border:1px solid #d1d5db;font-size:9px">
-              <b>Class Teacher's Comments:</b> ${reportCard?.teacher_remark || '___________________________________________'}
+              <b>Class Teacher's Comments:</b> ${reportCard?.teacher_remark || '________________________________________________'}
               &nbsp;&nbsp;&nbsp; <b>Sign.:</b> _____________________
               &nbsp;&nbsp;&nbsp; <b>Date:</b> ${new Date().toLocaleDateString('en-GB')}
             </td>
           </tr>
           <tr>
             <td style="padding:4px 6px;border:1px solid #d1d5db;font-size:9px">
-              <b>HeadTeacher's Comments:</b> ${reportCard?.head_remark || '___________________________________________'}
+              <b>HeadTeacher's Comments:</b> ${reportCard?.head_remark || '________________________________________________'}
               &nbsp;&nbsp;&nbsp; <b>Sign.:</b> _____________________
               &nbsp;&nbsp;&nbsp; <b>Date:</b> ${new Date().toLocaleDateString('en-GB')}
             </td>
