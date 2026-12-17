@@ -4,6 +4,7 @@ import { useAuthStore } from '../../store/authStore'
 import { X } from 'lucide-react'
 import { getSectionReportSettings } from '../../lib/reportSettings'
 import { attachDepartmentLinks, subjectFitsDepartment } from '../../lib/departmentUtils'
+import { sheetBodyHtml, buildPrintDocument } from '../../lib/reportSheet'
 import { withAutoTraits } from '../../lib/autoTraits'
 
 const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, onClose }) => {
@@ -12,6 +13,20 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
   const [school, setSchool] = useState(null)
   const [loading, setLoading] = useState(true)
   const [batchSheets, setBatchSheets] = useState([])
+
+  // Which sections are run by a Principal: their report cards say "Principal's Comments" instead of "Head Teacher's Comments"
+  const [sectionManagers, setSectionManagers] = useState({})
+  useEffect(() => {
+    const loadManagers = async () => {
+      if (!schoolId) return
+      const { data: rows } = await supabase
+        .from('school_sections')
+        .select('name, managed_by')
+        .eq('school_id', schoolId)
+      setSectionManagers(Object.fromEntries((rows || []).map(s => [s.name, s.managed_by])))
+    }
+    loadManagers()
+  }, [schoolId])
   const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0 })
   const [batchError, setBatchError] = useState('')
   // The Admin, Head Teacher and Principal can fill the affective and psychomotor ratings automatically when printing
@@ -272,26 +287,11 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
 
   // One document with every sheet on its own page
   const handlePrintBatch = () => {
-    const sheetsHtml = batchSheets.map(r => {
-      const html = renderSheet(r.data, r.schoolData)
-      return `<div class="sheet">${html.split('<body>')[1].split('</body>')[0]}</div>`
-    }).join('')
-
-    const html = `<!DOCTYPE html>
-      <html>
-      <head>
-        <title>Report Cards</title>
-        <style>
-          * { margin:0; padding:0; box-sizing:border-box; }
-          body { font-family:Arial,sans-serif; font-size:10.5px; color:#111; }
-          .sheet { padding:10px; page-break-after:always; }
-          .sheet:last-child { page-break-after:auto; }
-          table { border-collapse:collapse; }
-          @page { size:A4; margin:10mm; }
-        </style>
-      </head>
-      <body>${sheetsHtml}</body>
-      </html>`
+    // Every student is exactly one A4 page (see lib/reportSheet.js)
+    const html = buildPrintDocument(
+      batchSheets.map(r => renderSheetBody(r.data, r.schoolData)),
+      'Report Cards'
+    )
 
     const printWindow = window.open('', '_blank', 'width=850,height=1100')
     printWindow.document.write(html)
@@ -318,8 +318,30 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
     return renderSheet(useData, useSchool)
   }
 
-  // The report sheet itself, for one student's data
-  const renderSheet = (reportData, school) => {
+  // The ratings to print: the automatic ones when the Admin / Head Teacher / Principal ticked the box
+  // (this also works if that option has not been added), otherwise the class ratings the teacher saved
+  const ratingsForSheet = (reportData) =>
+    typeof canAutoTraits !== 'undefined' && canAutoTraits && autoTraitsOn
+      ? withAutoTraits(reportData.qualityData, reportData.traits, reportData.student.id, traitSeed)
+      : reportData.qualityData
+
+  // One student's report sheet: large text, exactly one page. The layout is in lib/reportSheet.js
+  const renderSheetBody = (reportData, school) =>
+    sheetBodyHtml({
+      reportData,
+      school,
+      shownQuality: ratingsForSheet(reportData),
+      managedBy: sectionManagers[reportData.student?.classes?.section] || 'Head Teacher',
+    })
+
+  const renderSheet = (reportData, school) =>
+    buildPrintDocument(
+      [renderSheetBody(reportData, school)],
+      `Report Card - ${reportData.student?.first_name} ${reportData.student?.last_name}`
+    )
+
+  // The previous layout. It is no longer used and can be deleted.
+  const renderSheetOld = (reportData, school) => {
     const {
       student, grades, attendance, reportCard,
       totalObtainable, totalObtained, average,
@@ -610,7 +632,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
           </tr>
           <tr>
             <td style="padding:4px 6px;border:1px solid #d1d5db;font-size:9px">
-              <b>Principal's Comments:</b> ${reportCard?.head_remark || '___________________________________________'}
+              <b>HeadTeacher's Comments:</b> ${reportCard?.head_remark || '___________________________________________'}
               &nbsp;&nbsp;&nbsp; <b>Sign.:</b> _____________________
               &nbsp;&nbsp;&nbsp; <b>Date:</b> ${new Date().toLocaleDateString('en-GB')}
             </td>
