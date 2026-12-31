@@ -21,6 +21,8 @@ import StaffList from '../pages/admin/staff/StaffList'
 import StaffForm from '../pages/admin/staff/StaffForm'
 import StaffProfile from '../pages/admin/staff/StaffProfile'
 import ClassList from '../pages/admin/classes/ClassList'
+import History from '../pages/admin/History'
+import AttendanceArchive from '../pages/admin/attendance/AttendanceArchive'
 import ClassTeachers from '../pages/admin/classes/ClassTeachers'
 import SubjectList from '../pages/admin/subjects/SubjectList'
 import SectionList from '../pages/admin/sections/SectionList'
@@ -150,6 +152,16 @@ const AppRouter = () => {
         <Route path="/admin/classes" element={
           <ProtectedRoute allowedRoles={['Admin']}>
             <ClassList />
+          </ProtectedRoute>
+        } />
+        <Route path="/admin/history" element={
+          <ProtectedRoute allowedRoles={['Admin', 'Headmaster']}>
+            <History />
+          </ProtectedRoute>
+        } />
+        <Route path="/admin/attendance-archive" element={
+          <ProtectedRoute allowedRoles={['Admin']}>
+            <AttendanceArchive />
           </ProtectedRoute>
         } />
         <Route path="/admin/class-teachers" element={

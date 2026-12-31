@@ -20,7 +20,7 @@ const cell = (extra = '') => `border:${BORDER};padding:3px 6px;${extra}`
 
 // shownQuality: the affective / psychomotor ratings to print (the saved class ratings, or the automatic ones)
 // managedBy: 'Principal' when the student's section is run by a Principal, otherwise 'Head Teacher'
-export const sheetBodyHtml = ({ reportData, school, shownQuality, managedBy }) => {
+export const sheetBodyHtml = ({ reportData, school, shownQuality, managedBy, comments }) => {
   const {
     student, grades, attendance, reportCard,
     totalObtainable, totalObtained, average,
@@ -239,7 +239,7 @@ export const sheetBodyHtml = ({ reportData, school, shownQuality, managedBy }) =
     <table style="width:100%;margin-top:3px">
       <tr>
         <td style="${cell('font-size:12px;padding:5px 8px')}">
-          <b>Class Teacher's Comments:</b> ${esc(reportCard?.teacher_remark) || '___________________________________'}
+          <b>Class Teacher's Comments:</b> ${esc(comments?.teacher ?? reportCard?.teacher_remark) || '___________________________________'}
           &nbsp;&nbsp; <b>Sign.:</b> ________________
           &nbsp;&nbsp; <b>Date:</b> ${today}
         </td>
@@ -247,7 +247,7 @@ export const sheetBodyHtml = ({ reportData, school, shownQuality, managedBy }) =
       </tr>
       <tr>
         <td style="${cell('font-size:12px;padding:5px 8px')}">
-          <b>${headLabel}:</b> ${esc(reportCard?.head_remark) || '___________________________________'}
+          <b>${headLabel}:</b> ${esc(comments?.head ?? reportCard?.head_remark) || '___________________________________'}
           &nbsp;&nbsp; <b>Sign.:</b> ________________
           &nbsp;&nbsp; <b>Date:</b> ${today}
         </td>

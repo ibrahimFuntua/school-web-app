@@ -4,7 +4,9 @@ import { useAuthStore } from '../../store/authStore'
 import { X } from 'lucide-react'
 import { getSectionReportSettings } from '../../lib/reportSettings'
 import { attachDepartmentLinks, subjectFitsDepartment } from '../../lib/departmentUtils'
+import { classAtTerm, pastTermRoster } from '../../lib/pastTerm'
 import { sheetBodyHtml, buildPrintDocument } from '../../lib/reportSheet'
+import { commentsFor } from '../../lib/autoComments'
 import { withAutoTraits } from '../../lib/autoTraits'
 
 const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, onClose }) => {
@@ -13,9 +15,28 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
   const [school, setSchool] = useState(null)
   const [loading, setLoading] = useState(true)
   const [batchSheets, setBatchSheets] = useState([])
+  const historyRole = useAuthStore((s) => s.role)
 
   // Which sections are run by a Principal: their report cards say "Principal's Comments" instead of "Head Teacher's Comments"
   const [sectionManagers, setSectionManagers] = useState({})
+
+  // The Admin / Head Teacher / Principal can fill both comments automatically from each student's average when printing
+  const commentRole = useAuthStore((s) => s.role)
+  const canAutoComments = commentRole === 'Admin' || commentRole === 'Headmaster'
+  const [autoCommentsOn, setAutoCommentsOn] = useState(false)
+  const [remarkRows, setRemarkRows] = useState([])
+  useEffect(() => {
+    const loadRemarkRanges = async () => {
+      if (!schoolId || !termId || !canAutoComments) return
+      const { data: rows } = await supabase
+        .from('remark_ranges')
+        .select('range_type, class_id, min_score, max_score, remark')
+        .eq('school_id', schoolId)
+        .eq('term_id', termId)
+      setRemarkRows(rows || [])
+    }
+    loadRemarkRanges()
+  }, [schoolId, termId, canAutoComments])
   useEffect(() => {
     const loadManagers = async () => {
       if (!schoolId) return
@@ -64,7 +85,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
           .eq('student_id', studentId)
           .eq('term_id', termId),
         supabase.from('report_cards')
-          .select('*, next_class:classes(name)')
+          .select('*, next_class:classes!next_class_id(name)')
           .eq('student_id', studentId)
           .eq('term_id', termId)
           .single(),
@@ -80,6 +101,15 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
       const reportCard = reportCardRes.data
       const term = termRes.data
       const schoolData = schoolRes.data
+
+      // A term that has ended: show the class the student was in then, not where they are today
+      const pastClass = await classAtTerm({ student, reportCard, term })
+      if (pastClass) {
+        student.class_id = pastClass.classId
+        student.arm_id = pastClass.armId
+        student.classes = pastClass.classes
+        student.arms = pastClass.arms
+      }
 
       let usesDepartments = false
       // Departments: hide subjects that are not part of this student's department
@@ -137,7 +167,11 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
         classmateRows = data
       }
 
-      const allStudentIds = classmateRows?.map(s => s.id) || []
+      // For an ended term, rank against the students who were in that class that term (not today's class list)
+      const roster = pastClass
+        ? await pastTermRoster({ pastClass, termId, studentId, rankByArm, role: historyRole })
+        : classmateRows
+      const allStudentIds = roster?.map(s => s.id) || []
 
       // For a parent the class marks come from the protected function, and only once the card is published
       let rawGrades
@@ -164,7 +198,7 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
         const armDepartment = {}
         armRows?.forEach(a => { armDepartment[a.id] = a.department_id })
         const departmentByStudent = {}
-        classmateRows?.forEach(s => {
+        roster?.forEach(s => {
           departmentByStudent[s.id] = schoolData.department_mode === 'by_arm'
             ? armDepartment[s.arm_id]
             : s.department_id
@@ -209,10 +243,23 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
       })
 
       // Attendance
-      const totalPresent = attendance.filter(a =>
+      let totalPresent = attendance.filter(a =>
         a.status === 'Present' || a.status === 'Late'
       ).length
-      const totalDays = attendance.length
+      let totalDays = attendance.length
+      // After a term is archived its daily rows are packed away; the archive keeps the totals
+      if (totalDays === 0) {
+        const { data: archived } = await supabase
+          .from('attendance_summary')
+          .select('days_open, days_present')
+          .eq('student_id', studentId)
+          .eq('term_id', termId)
+          .maybeSingle()
+        if (archived) {
+          totalDays = archived.days_open
+          totalPresent = archived.days_present
+        }
+      }
       const attendancePct = totalDays > 0
         ? Math.round((totalPresent / totalDays) * 100) : 0
 
@@ -325,11 +372,23 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
       ? withAutoTraits(reportData.qualityData, reportData.traits, reportData.student.id, traitSeed)
       : reportData.qualityData
 
+  // Automatic comments from the student's average (your saved remark ranges, or the standard wording)
+  const commentsForSheet = (reportData) =>
+    canAutoComments && autoCommentsOn
+      ? commentsFor({
+          average: reportData.average,
+          classId: reportData.student?.class_id,
+          term: reportData.term,
+          rows: remarkRows,
+        })
+      : null
+
   // One student's report sheet: large text, exactly one page. The layout is in lib/reportSheet.js
   const renderSheetBody = (reportData, school) =>
     sheetBodyHtml({
       reportData,
       school,
+      comments: commentsForSheet(reportData),
       shownQuality: ratingsForSheet(reportData),
       managedBy: sectionManagers[reportData.student?.classes?.section] || 'Head Teacher',
     })
@@ -461,8 +520,8 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
         <!-- TITLE -->
         <div style="text-align:center;font-size:11px;font-weight:700;margin-bottom:6px;text-transform:uppercase">
           ${student?.sessions?.name || ''} ${term?.name || ''} REPORT SHEET
-          <div style="font-size:9px">(${section || ''})</div>
         </div>
+        <div style="font-size:9px">(${section || ''})</div>
 
         <!-- TOP SECTION: Student Info | Attendance | Summary -->
         <table style="width:100%;margin-bottom:6px;border:1px solid #d1d5db">
@@ -719,6 +778,24 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
                 )}
               </div>
             )}
+            {canAutoComments && (
+              <div className="mb-4 text-left bg-gray-50 border border-gray-200 rounded-xl px-4 py-3">
+                <label className="flex items-start gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={autoCommentsOn}
+                    onChange={(e) => setAutoCommentsOn(e.target.checked)}
+                  />
+                  <span>
+                    Fill the class teacher's and head's comments automatically
+                    <span className="block text-xs text-gray-400">
+                      Each comment is chosen from the student's average, using your remark ranges. It replaces the saved comments on this printing only and is not saved.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
             <button
               onClick={handlePrintBatch}
               className="bg-primary hover:bg-primary-light text-white font-semibold px-6 py-2.5 rounded-lg transition"
@@ -790,6 +867,19 @@ const ReportCardView = ({ studentId, studentIds, batchTitle, termId, sessionId, 
               >
                 Shuffle
               </button>
+            )}
+            {canAutoComments && (
+              <label
+                className="flex items-center gap-1.5 text-xs text-gray-600 mr-2"
+                title="Class teacher's and head's comments are chosen from the student's average on this printing only"
+              >
+                <input
+                  type="checkbox"
+                  checked={autoCommentsOn}
+                  onChange={(e) => setAutoCommentsOn(e.target.checked)}
+                />
+                Auto comments
+              </label>
             )}
             <button
               onClick={handlePrint}

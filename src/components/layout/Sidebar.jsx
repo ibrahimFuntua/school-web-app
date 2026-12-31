@@ -153,6 +153,8 @@ const Sidebar = ({ isOpen, onClose, identity }) => {
     { label: 'Print Report Cards', icon: Printer, path: '/admin/print-report-cards' },
     { label: 'Score Sheets', icon: Printer, path: '/admin/score-sheets' },
     { label: 'Announcements', icon: Bell, path: '/admin/announcements' },
+    { label: 'History', icon: ClipboardList, path: '/admin/history' },
+    { label: 'Attendance Archive', icon: ClipboardList, path: '/admin/attendance-archive' },
     { label: 'School Settings', icon: Settings, path: '/admin/settings' },
   ]
 
@@ -175,6 +177,7 @@ const Sidebar = ({ isOpen, onClose, identity }) => {
     },
     { label: 'Parents', icon: Users2, path: '/admin/parents' },
     { label: 'Announcements', icon: Megaphone, path: '/admin/announcements' },
+    { label: 'History', icon: ClipboardList, path: '/admin/history' },
     ...(teaches ? [{ label: 'My Teaching', icon: BookOpen, path: '/teacher/dashboard' }] : []),
     { label: 'School Settings', icon: Settings, path: '/admin/settings' },
   ]
